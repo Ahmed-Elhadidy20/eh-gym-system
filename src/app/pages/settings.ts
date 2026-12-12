@@ -1,0 +1,340 @@
+import { Component, inject, signal } from '@angular/core';
+import { FormsModule } from '@angular/forms';
+import { deleteApp, initializeApp } from 'firebase/app';
+import { createUserWithEmailAndPassword, getAuth, signOut } from 'firebase/auth';
+import { doc, setDoc } from 'firebase/firestore';
+import { Auth } from '../core/auth';
+import { db as fs, firebaseConfig } from '../core/firebase';
+import { Role, User } from '../core/models';
+import { Db } from '../core/store';
+import { Toast } from '../core/toast';
+import { Confirm } from '../core/confirm';
+import { Icon } from '../shared/icon';
+
+@Component({
+  selector: 'app-settings',
+  imports: [FormsModule, Icon],
+  template: `
+    <div class="split">
+      <div style="display:flex;flex-direction:column;gap:16px;min-width:0">
+        <div class="card">
+          <div class="card-head"><h3>بيانات الجيم</h3></div>
+          <div class="card-body">
+            <div class="form-grid">
+              <div class="field full"><label>اسم الجيم</label><input [(ngModel)]="s.gymName" /></div>
+              <div class="field"><label>الموبايل</label><input [(ngModel)]="s.phone" dir="ltr" /></div>
+              <div class="field"><label>العنوان</label><input [(ngModel)]="s.address" /></div>
+              <div class="field"><label>يفتح</label><input type="time" [(ngModel)]="s.openTime" /></div>
+              <div class="field"><label>يقفل</label><input type="time" [(ngModel)]="s.closeTime" /></div>
+              <div class="field">
+                <label>رقم صاحب الجيم (تقرير واتساب اليومي)</label>
+                <input [(ngModel)]="s.ownerPhone" dir="ltr" placeholder="01xxxxxxxxx" />
+              </div>
+              <div class="field">
+                <label>تنبيه قبل انتهاء الاشتراك (أيام)</label>
+                <input type="number" [(ngModel)]="s.expiryAlertDays" min="1" max="60" />
+              </div>
+            </div>
+            <div style="margin-top:16px"><button class="btn" (click)="saveSettings()">حفظ الإعدادات</button></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><h3>الجيمات</h3></div>
+          <div class="card-body">
+            <p class="cell-sub" style="margin:0 0 12px">كل جيم بياناته لوحده: الأعضاء والاشتراكات والمدفوعات والمخزن والإعدادات. التبديل بينهم من هنا.</p>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>الجيم</th><th>تاريخ الإنشاء</th><th></th></tr></thead>
+                <tbody>
+                  @for (g of db.gyms(); track g.id) {
+                    <tr>
+                      <td class="cell-main">{{ g.name }}
+                        @if (g.id === db.currentGymId()) { <span class="badge green" style="margin-inline-start:8px">الحالي</span> }
+                      </td>
+                      <td class="cell-sub">{{ g.createdAt }}</td>
+                      <td>
+                        <div class="row-actions">
+                          @if (g.id !== db.currentGymId()) {
+                            <button class="btn sm ghost" (click)="db.switchGym(g.id)">افتح</button>
+                          } @else { <span class="cell-sub">مفتوح</span> }
+                        </div>
+                      </td>
+                    </tr>
+                  }
+                </tbody>
+              </table>
+            </div>
+            <div class="form-grid" style="margin-top:16px">
+              <div class="field"><label>جيم جديد</label><input [(ngModel)]="newGymName" placeholder="مثال: جيم أبطال المهندسين" /></div>
+              <div class="field" style="display:flex;align-items:flex-end">
+                <button class="btn" (click)="addGym()"><app-icon name="plus" /> أضف جيم وافتحه</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h3>المستخدمين والصلاحيات</h3>
+            <div class="spacer"></div>
+            <button class="btn sm" (click)="openNewUser()"><app-icon name="plus" /> مستخدم جديد</button>
+          </div>
+          <div class="card-body">
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>الاسم</th><th>اسم المستخدم</th><th>الصلاحية</th><th></th></tr></thead>
+                <tbody>
+                  @for (u of db.users(); track u.id) {
+                    <tr>
+                      <td class="cell-main">{{ u.name }}</td>
+                      <td dir="ltr" style="text-align:right">{{ u.username }}</td>
+                      <td><span [class]="'badge ' + (u.role === 'admin' ? 'green' : u.role === 'reception' ? 'blue' : 'slate')">{{ roleLabel(u.role) }}</span></td>
+                      <td>
+                        <div class="row-actions">
+                          @if (u.id === auth.user()?.id) { <span class="cell-sub">أنت</span> }
+                          <button class="btn sm ghost" (click)="openUser(u)">تعديل</button>
+                        </div>
+                      </td>
+                    </tr>
+                  }
+                </tbody>
+              </table>
+            </div>
+            <p class="cell-sub" style="margin-top:10px">الصلاحيات محمية على مستوى البيانات نفسها (Firestore Rules)، مش على الشاشة بس.</p>
+          </div>
+        </div>
+      </div>
+
+      <div style="display:flex;flex-direction:column;gap:16px;min-width:0">
+        <div class="card">
+          <div class="card-head"><h3>كلمة المرور</h3></div>
+          <div class="card-body">
+            <div class="form-grid">
+              <div class="field full"><label>كلمة مرور جديدة</label><input type="password" [(ngModel)]="newPass" /></div>
+              <div class="field full"><label>تأكيد كلمة المرور</label><input type="password" [(ngModel)]="newPass2" /></div>
+            </div>
+            <div style="margin-top:12px"><button class="btn ghost" (click)="changePass()">تغيير كلمة المرور</button></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><h3>نسخ احتياطي واسترجاع</h3></div>
+          <div class="card-body" style="display:flex;flex-direction:column;gap:10px">
+            <button class="btn ghost" (click)="downloadBackup()">تنزيل نسخة احتياطية (JSON)</button>
+            <label class="btn ghost" style="cursor:pointer">
+              استرجاع من ملف
+              <input type="file" accept="application/json" style="display:none" (change)="restore($event)" />
+            </label>
+            <button class="btn ghost" (click)="seed()">تحميل بيانات الديمو</button>
+            <button class="btn danger" (click)="wipeDemo()">امسح بيانات الديمو (قبل التسليم)</button>
+            <p class="cell-sub">المسح بيشيل الأعضاء والاشتراكات والمدفوعات والحضور والمصروفات والتذكيرات والمدربين والحصص — وبيسيب الحسابات والإعدادات. خد نسخة احتياطية الأول.</p>
+            <p class="cell-sub">النسخة الاحتياطية بتشمل الأعضاء والباقات والاشتراكات والمدفوعات والحضور والمدربين والحصص والإعدادات.</p>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><h3>عن النظام</h3></div>
+          <div class="card-body" style="font-size:13.5px;color:#475569;line-height:1.9">
+            <p><b>نظام إدارة الجيم</b> — نسخة تجريبية للعرض والبيع.</p>
+            <p>البيانات متزامنة على Firebase (Firestore) مع تسجيل دخول حقيقي، والكاش المحلي للقراءة السريعة ووقت انقطاع النت.</p>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    @if (newOpen()) {
+      <div class="overlay" (click)="newOpen.set(false)">
+        <div class="modal" (click)="$event.stopPropagation()">
+          <div class="modal-head">
+            <h3>مستخدم جديد</h3>
+            <button class="icon-btn" (click)="newOpen.set(false)"><app-icon name="close" /></button>
+          </div>
+          <div class="modal-body">
+            <div class="form-grid">
+              <div class="field full"><label>الاسم</label><input [(ngModel)]="nForm.name" /></div>
+              <div class="field"><label>اسم المستخدم</label><input [(ngModel)]="nForm.username" dir="ltr" /></div>
+              <div class="field">
+                <label>الصلاحية</label>
+                <select [(ngModel)]="nForm.role">
+                  <option value="reception">استقبال</option>
+                  <option value="admin">مدير</option>
+                  <option value="viewer">عرض تجريبي</option>
+                </select>
+              </div>
+              <div class="field full"><label>كلمة المرور (٦ حروف على الأقل)</label><input [(ngModel)]="nForm.pass" type="text" /></div>
+            </div>
+            @if (nErr()) { <div class="err-msg" style="margin-top:10px">{{ nErr() }}</div> }
+          </div>
+          <div class="modal-foot">
+            <button class="btn" [disabled]="nBusy()" (click)="createUser()">{{ nBusy() ? 'جاري الإنشاء...' : 'إنشاء الحساب' }}</button>
+            <button class="btn ghost" (click)="newOpen.set(false)">إلغاء</button>
+          </div>
+        </div>
+      </div>
+    }
+
+    @if (userOpen()) {
+      <div class="overlay" (click)="userOpen.set(false)">
+        <div class="modal" (click)="$event.stopPropagation()">
+          <div class="modal-head">
+            <h3>تعديل مستخدم</h3>
+            <button class="icon-btn" (click)="userOpen.set(false)"><app-icon name="close" /></button>
+          </div>
+          <div class="modal-body">
+            <div class="form-grid">
+              <div class="field full"><label>الاسم</label><input [(ngModel)]="uForm.name" /></div>
+              <div class="field full">
+                <label>الصلاحية</label>
+                <select [(ngModel)]="uForm.role">
+                  <option value="admin">مدير — كل الصلاحيات</option>
+                  <option value="reception">استقبال — اشتراكات وحضور ومدفوعات</option>
+                  <option value="viewer">عرض تجريبي — قراءة فقط</option>
+                </select>
+              </div>
+            </div>
+          </div>
+          <div class="modal-foot">
+            <button class="btn" (click)="saveUser()">حفظ</button>
+            <button class="btn ghost" (click)="userOpen.set(false)">إلغاء</button>
+          </div>
+        </div>
+      </div>
+    }
+  `,
+})
+export class SettingsPage {
+  db = inject(Db);
+  auth = inject(Auth);
+  private toast = inject(Toast);
+  private confirm = inject(Confirm);
+
+  s = { ...this.db.settings() };
+  userOpen = signal(false);
+  editingUser = signal<User | null>(null);
+  uForm: { name: string; role: Role } = { name: '', role: 'reception' };
+  newPass = '';
+  newPass2 = '';
+  newOpen = signal(false);
+  nBusy = signal(false);
+  nErr = signal('');
+  nForm: { name: string; username: string; role: Role; pass: string } = { name: '', username: '', role: 'reception', pass: '' };
+
+  roleLabel(r: Role) {
+    return r === 'admin' ? 'مدير' : r === 'reception' ? 'استقبال' : 'عرض تجريبي';
+  }
+
+  newGymName = '';
+
+  async addGym() {
+    const n = this.newGymName.trim();
+    if (!n) { this.toast.show('اكتب اسم الجيم', 'err'); return; }
+    const ok = await this.db.createGym(n);
+    if (ok) { this.newGymName = ''; this.toast.show('اتعمل الجيم وفتحناه — ابدأ ضيف أعضاؤه'); }
+  }
+
+  saveSettings() {
+    if (!this.s.gymName.trim()) { this.toast.show('اسم الجيم مطلوب', 'err'); return; }
+    this.db.updateSettings({ ...this.s, expiryAlertDays: Number(this.s.expiryAlertDays) || 7 });
+    this.toast.show('تم حفظ الإعدادات');
+  }
+
+  openUser(u: User) {
+    this.editingUser.set(u);
+    this.uForm = { name: u.name, role: u.role };
+    this.userOpen.set(true);
+  }
+
+  saveUser() {
+    const u = this.editingUser();
+    if (!u) return;
+    if (!this.uForm.name.trim()) { this.toast.show('اكتب الاسم', 'err'); return; }
+    this.db.updateUser(u.id, { name: this.uForm.name.trim(), role: this.uForm.role });
+    void this.db.addGymMember(u.id, this.uForm.role);
+    this.toast.show('تم تعديل المستخدم');
+    this.userOpen.set(false);
+  }
+
+  openNewUser() {
+    this.nForm = { name: '', username: '', role: 'reception', pass: '' };
+    this.nErr.set('');
+    this.newOpen.set(true);
+  }
+
+  async createUser() {
+    const f = this.nForm;
+    if (!f.name.trim() || !f.username.trim()) { this.nErr.set('اكتب الاسم واسم المستخدم'); return; }
+    if (!/^[a-zA-Z0-9._-]{3,}$/.test(f.username.trim())) { this.nErr.set('اسم المستخدم حروف إنجليزي وأرقام بس (٣ على الأقل)'); return; }
+    if (f.pass.length < 6) { this.nErr.set('كلمة المرور ٦ حروف على الأقل'); return; }
+    this.nBusy.set(true);
+    this.nErr.set('');
+    let secondary: ReturnType<typeof initializeApp> | null = null;
+    try {
+      secondary = initializeApp(firebaseConfig, 'secondary-' + Date.now());
+      const sAuth = getAuth(secondary);
+      const cred = await createUserWithEmailAndPassword(sAuth, f.username.trim().toLowerCase() + '@ehgym.app', f.pass);
+      await setDoc(doc(fs, 'gymUsers', cred.user.uid), { name: f.name.trim(), username: f.username.trim().toLowerCase(), role: f.role });
+      // العزل: العضو الجديد لازم يبقى عضو في الجيم الحالي (القواعد بتقرا الخريطة دي)
+      await this.db.addGymMember(cred.user.uid, f.role);
+      await signOut(sAuth);
+      this.toast.show('تم إنشاء الحساب');
+      this.newOpen.set(false);
+    } catch (e) {
+      const code = (e as { code?: string })?.code ?? '';
+      this.nErr.set(code === 'auth/email-already-in-use' ? 'اسم المستخدم مستعمل بالفعل' : code === 'auth/weak-password' ? 'كلمة المرور ضعيفة' : 'مش قادر أنشئ الحساب — ' + code);
+    } finally {
+      if (secondary) { try { await deleteApp(secondary); } catch { /* ignore */ } }
+      this.nBusy.set(false);
+    }
+  }
+
+  async changePass() {
+    if (this.newPass.length < 6) { this.toast.show('كلمة المرور ٦ حروف على الأقل', 'err'); return; }
+    if (this.newPass !== this.newPass2) { this.toast.show('كلمتين المرور مش متطابقين', 'err'); return; }
+    const ok = await this.auth.changePassword(this.newPass);
+    this.toast.show(ok ? 'تم تغيير كلمة المرور' : 'مش قادر أغيّرها — سجّل خروج ودخول وجرّب تاني', ok ? 'ok' : 'err');
+    if (ok) { this.newPass = ''; this.newPass2 = ''; }
+  }
+
+  downloadBackup() {
+    const blob = new Blob([this.db.exportBackup()], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'gym-backup-' + new Date().toISOString().slice(0, 10) + '.json';
+    a.click();
+    URL.revokeObjectURL(a.href);
+    this.toast.show('تم تنزيل النسخة الاحتياطية');
+  }
+
+  restore(ev: Event) {
+    const input = ev.target as HTMLInputElement;
+    const file = input.files?.[0];
+    if (!file) return;
+    this.confirm.ask('الاسترجاع هيمسح البيانات الحالية ويحل محلها محتوى الملف. متأكد؟').then((ok) => {
+      if (!ok) { input.value = ''; return; }
+      file.text().then(async (txt) => {
+        const ok = await this.db.importBackup(txt);
+        this.toast.show(ok ? 'تم الاسترجاع' : 'الملف مش صالح', ok ? 'ok' : 'err');
+        input.value = '';
+      });
+    });
+  }
+
+  async wipeDemo() {
+    const ok = await this.confirm.ask(
+      'مسح بيانات الديمو نهائي؟\nهيتمسح: الأعضاء، الاشتراكات، المدفوعات، الحضور، المصروفات، التذكيرات، المدربين، الحصص.\nهيفضل: الحسابات والإعدادات.\nمفيش رجوع بعد المسح.',
+      { title: 'مسح بيانات الديمو', okLabel: 'نعم، امسح' },
+    );
+    if (!ok) return;
+    this.downloadBackup();
+    await this.db.wipeData();
+    this.toast.show('اتمسحت البيانات — خد نسخة احتياطية لو محتاج ترجعها');
+  }
+
+  async seed() {
+    const ok = await this.confirm.ask('تحميل بيانات الديمو هيمسح البيانات الحالية. متأكد؟');
+    if (!ok) return;
+    await this.db.seedDemo(true);
+    this.s = { ...this.db.settings() };
+  }
+}
