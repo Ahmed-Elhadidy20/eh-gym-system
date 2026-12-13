@@ -109,8 +109,9 @@ export function buildSeed(): DbState {
     for (let k = 0; k < count; k++) {
       const m = activeMembers[(d * 5 + k * 3) % activeMembers.length];
       const hour = 9 + ((k * 3) % 12);
-      const at = new Date(`${iso(d)}T${String(hour).padStart(2, '0')}:${String((k * 11) % 60).padStart(2, '0')}:00`);
-      checkins.push({ id: uid('c'), memberId: m.id, at: at.toISOString() });
+      const day = iso(d);
+      const at = `${day}T${String(hour).padStart(2, '0')}:${String((k * 11) % 60).padStart(2, '0')}:00+02:00`;
+      checkins.push({ id: 'c_' + m.id + '_' + day, memberId: m.id, date: day, at });
     }
   }
 

@@ -36,11 +36,30 @@ service cloud.firestore {
 
     match /gyms/{gymId}/{col}/{docId} {
       allow read: if inGym(gymId);
-      // التشغيل اليومي: مدير أو استقبال
-      allow create, update: if gymStaff(gymId) && !(col in ['gymExpenses', 'gymBackups', 'gymSettings']);
-      allow delete: if gymAdmin(gymId);
+      // التشغيل اليومي: مدير أو استقبال — الحضور ليه قاعدة لوحده تحت (منع التكرار من السيرفر)
+      allow create, update: if gymStaff(gymId) && !(col in ['gymExpenses', 'gymBackups', 'gymSettings', 'gymCheckins']);
+      allow delete: if gymAdmin(gymId) && col != 'gymCheckins';
       // المصروفات والنسخ والإعدادات: مدير الجيم بس
       allow read, write: if gymAdmin(gymId) && col in ['gymExpenses', 'gymBackups', 'gymSettings'];
+    }
+
+    // ---------- الحضور: منع تسجيل نفس العضو مرتين في نفس اليوم من السيرفر ----------
+    // المستند لازم يكون بمعرّف c_<كود العضو>_<اليوم> ومينفعش يتعمل تاني لو موجود،
+    // فحتى لو حد نادى الـAPI مباشرة مش هيقدر يسجّل حضور مكرر.
+    match /gyms/{gymId}/gymCheckins/{docId} {
+      allow read: if inGym(gymId);
+      allow create: if gymStaff(gymId)
+        && request.resource.data.memberId is string
+        && request.resource.data.date is string
+        && request.resource.data.at is string
+        && docId == 'c_' + request.resource.data.memberId + '_' + request.resource.data.date
+        && request.resource.data.at.split('T')[0] == request.resource.data.date
+        && !exists(/databases/$(database)/documents/gyms/$(gymId)/gymCheckins/$(docId));
+      // التعديل الوحيد المسموح: وقت الخروج (outAt) — ممنوع تغيير العضو أو اليوم أو الوقت
+      allow update: if gymStaff(gymId)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['outAt']);
+      // تراجع الاستقبال عن تسجيل غلط
+      allow delete: if gymStaff(gymId);
     }
 
     // ---------- المجموعات القديمة (قبل تعدد الجيمات) — مقفولة، البيانات اتنقلت ----------

@@ -133,11 +133,11 @@ export class CheckinPage {
   todayDate = todayISO();
 
   alreadyToday(id: string) {
-    return this.db.checkins().some((c) => c.memberId === id && c.at.slice(0, 10) === this.todayDate);
+    return this.db.checkins().some((c) => c.memberId === id && (c.date ?? c.at.slice(0, 10)) === this.todayDate);
   }
 
   timeOf(id: string) {
-    const c = this.db.checkins().find((x) => x.memberId === id && x.at.slice(0, 10) === this.todayDate);
+    const c = this.db.checkins().find((x) => x.memberId === id && (x.date ?? x.at.slice(0, 10)) === this.todayDate);
     return c ? this.fmtTime(c.at) : '';
   }
 
@@ -227,7 +227,7 @@ export class CheckinPage {
     else if (list.length > 1) this.toast.show('فيه أكتر من نتيجة — اختار العضو من القائمة', 'err');
   }
 
-  doCheck(m: Member) {
+  async doCheck(m: Member) {
     if (this.alreadyToday(m.id)) {
       this.outcome.set({ ok: false, message: 'العضو ده مسجل حضور النهاردة الساعة ' + this.timeOf(m.id) + ' — مينفعش يتسجل مرتين في نفس اليوم', member: m });
       this.toast.show('حضور مكرر — مسجل بالفعل النهاردة', 'err');
@@ -235,13 +235,15 @@ export class CheckinPage {
     }
     if (this.busy().has(m.id)) return;
     this.busy.set(new Set(this.busy()).add(m.id));
-    const r = this.db.checkIn(m.id);
-    this.lastCheckin.set(r.checkinId ?? null);
-    setTimeout(() => {
+    let r: { ok: boolean; message: string; sub?: any; checkinId?: string };
+    try {
+      r = await this.db.checkIn(m.id);
+    } finally {
       const b = new Set(this.busy());
       b.delete(m.id);
       this.busy.set(b);
-    }, 1500);
+    }
+    this.lastCheckin.set(r.ok ? (r.checkinId ?? null) : null);
     this.outcome.set({ ...r, member: m });
     if (r.ok) {
       this.toast.show('تم تسجيل حضور ' + m.name);

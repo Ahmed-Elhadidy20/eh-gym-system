@@ -39,7 +39,7 @@ import { APP_BUILD } from '../core/version';
           <form (ngSubmit)="submit()">
             <div class="field">
               <label for="u">اسم المستخدم</label>
-              <input id="u" name="u" [(ngModel)]="username" autocomplete="username" placeholder="admin" />
+              <input id="u" name="u" [(ngModel)]="username" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="اسم المستخدم" />
             </div>
             <div class="field">
               <label for="p">كلمة المرور</label>
@@ -63,7 +63,7 @@ export class LoginPage implements OnInit {
 
   gymName = () => this.db.settings().gymName;
   readonly build = APP_BUILD;
-  username = 'admin';
+  username = '';
   password = '';
   error = signal('');
   busy = signal(false);

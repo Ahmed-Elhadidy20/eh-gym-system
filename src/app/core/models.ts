@@ -141,6 +141,8 @@ export interface Payment {
 export interface Checkin {
   id: string;
   memberId: string;
+  /** يوم الحضور بتوقيت الجهاز (YYYY-MM-DD) — هو أساس منع التسجيل مرتين في نفس اليوم */
+  date: string;
   at: string;
   subscriptionId?: string;
   /** وقت الخروج — بيحسب عدد اللي جوه الجيم دلوقتي */

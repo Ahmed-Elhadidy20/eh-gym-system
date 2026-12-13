@@ -1,6 +1,6 @@
 import { computed, effect, inject, Injectable, signal } from '@angular/core';
 import {
-  collection, deleteDoc, doc, getDocs, onSnapshot, setDoc, updateDoc, writeBatch,
+  collection, deleteDoc, doc, getDocs, onSnapshot, runTransaction, setDoc, updateDoc, writeBatch,
 } from 'firebase/firestore';
 import { auth, C, db as fs, P, setGymScope } from './firebase';
 import { buildSeed } from './seed';
@@ -8,6 +8,7 @@ import {
   Checkin, DbState, Expense, Gym, GymClass, Measurement, Member, Payment, Plan, Product, Program, PtSession, Reminder, ReminderType, Settings, ShopSale, Subscription, Trainer, User,
 } from './models';
 import { Toast } from './toast';
+import { nowLocalISO } from './util';
 import { Auth } from './auth';
 import { addDays, daysLeft, DEFAULT_TEMPLATES, fmtDate, fmtMoney, MAX_FREEZES, subState, SubState, todayISO, uid } from './util';
 
@@ -257,7 +258,7 @@ export class Db {
 
   readonly todayCheckins = computed(() => {
     const t = todayISO();
-    return this.checkins().filter((c) => c.at.slice(0, 10) === t).sort((a, b) => b.at.localeCompare(a.at));
+    return this.checkins().filter((c) => (c.date ?? c.at.slice(0, 10)) === t).sort((a, b) => b.at.localeCompare(a.at));
   });
 
   readonly monthRevenue = computed(() => {
@@ -378,7 +379,12 @@ export class Db {
       batch.set(doc(fs, P.members, id), rest);
       for (const s of snap.subs) { const { id: sid, ...sr } = s; batch.set(doc(fs, P.subscriptions, sid), sr); }
       for (const p of snap.payments) { const { id: pid, ...pr } = p; batch.set(doc(fs, P.payments, pid), pr); }
-      for (const c of snap.checkins) { const { id: cid, ...cr } = c; batch.set(doc(fs, P.checkins, cid), cr); }
+      for (const c of snap.checkins) {
+        // معرّف الحضور لازم يفضل بشكل c_<العضو>_<اليوم> — القواعد بترفض غيره
+        const day = c.date ?? c.at.slice(0, 10);
+        const { id: _cid, ...cr } = c;
+        batch.set(doc(fs, P.checkins, 'c_' + c.memberId + '_' + day), { ...cr, date: day });
+      }
       for (const g of snap.classes) batch.update(doc(fs, P.classes, g.id), { memberIds: g.memberIds });
       await batch.commit();
     } catch (e) { this.fail(e); }
@@ -541,18 +547,43 @@ export class Db {
   }
 
   // ---------- check-in ----------
-  checkIn(memberId: string): { ok: boolean; message: string; sub?: Subscription; already?: boolean; checkinId?: string } {
+  /**
+   * تسجيل حضور. منع التكرار متطبّق على السيرفر مش على الشاشة بس:
+   * معرّف المستند ثابت = c_<العضو>_<اليوم>، وقواعد فايرستور بترفض أي مستند مش بالشكل ده
+   * وبترفض إنشاء مستند موجود بالفعل. الكتابة نفسها داخل transaction بتقرا الأول،
+   * فأي محاولة تانية لنفس العضو في نفس اليوم بترجع خطأ من السيرفر.
+   */
+  async checkIn(memberId: string): Promise<{ ok: boolean; message: string; sub?: Subscription; already?: boolean; checkinId?: string }> {
     const st = this.statusOf(memberId);
     if (st.state === 'none') return { ok: false, message: 'مفيش اشتراك مسجل للعضو ده — لازم اشتراك الأول' };
     if (st.state === 'frozen') return { ok: false, message: 'الاشتراك موقوف لحد ' + st.sub!.frozenUntil, sub: st.sub };
     if (st.state === 'expired') return { ok: false, message: 'الاشتراك منتهي من ' + Math.abs(st.left) + ' يوم — محتاج تجديد', sub: st.sub };
     if (st.state === 'finished') return { ok: false, message: 'العضو خلّص كل الحصص المتاحة في الباقة', sub: st.sub };
     const today = todayISO();
-    const dup = this.checkins().find((c) => c.memberId === memberId && c.at.slice(0, 10) === today);
+    const dayOf = (c: Checkin) => c.date ?? c.at.slice(0, 10);
+    const dup = this.checkins().find((c) => c.memberId === memberId && dayOf(c) === today);
     if (dup) return { ok: false, message: 'مسجل حضور النهاردة الساعة ' + new Date(dup.at).toLocaleTimeString('ar-EG-u-nu-latn', { hour: '2-digit', minute: '2-digit' }), sub: st.sub, already: true };
 
     const checkinId = 'c_' + memberId + '_' + today;
-    void this.put(P.checkins, checkinId, { memberId, at: new Date().toISOString(), subscriptionId: st.sub!.id });
+    const data = { memberId, date: today, at: nowLocalISO(), subscriptionId: st.sub!.id };
+    try {
+      await runTransaction(fs, async (tx) => {
+        const ref = doc(fs, P.checkins, checkinId);
+        const snap = await tx.get(ref);
+        if (snap.exists()) throw Object.assign(new Error('already-checked-in'), { code: 'already-checked-in' });
+        tx.set(ref, this.clean(data));
+      });
+    } catch (e) {
+      const code = (e as { code?: string })?.code ?? '';
+      if (code === 'already-checked-in') {
+        return { ok: false, message: 'العضو ده مسجل حضور النهاردة — مينفعش يتسجل مرتين في نفس اليوم', sub: st.sub, already: true };
+      }
+      if (code === 'permission-denied') {
+        return { ok: false, message: 'السيرفر رفض التسجيل — العضو مسجل حضور النهاردة بالفعل', sub: st.sub, already: true };
+      }
+      this.fail(e);
+      return { ok: false, message: 'مش قادر أسجل الحضور — راجع النت وجرّب تاني', sub: st.sub };
+    }
     if (st.sub!.sessionsTotal) {
       void this.patch(P.subscriptions, st.sub!.id, { sessionsUsed: Math.min(st.sub!.sessionsTotal, st.sub!.sessionsUsed + 1) });
     }
@@ -645,7 +676,7 @@ export class Db {
   /** عدد اللي جوه الجيم دلوقتي (حضور النهاردة اللي لسه ما خرجوش) */
   readonly inside = computed(() => {
     const t = todayISO();
-    return this.checkins().filter((c) => c.at.slice(0, 10) === t && !c.outAt).sort((a, b) => a.at.localeCompare(b.at));
+    return this.checkins().filter((c) => (c.date ?? c.at.slice(0, 10)) === t && !c.outAt).sort((a, b) => a.at.localeCompare(b.at));
   });
 
   /** متوسط عدد اللي جوه الجيم لكل ساعة من آخر ١٤ يوم — لمعرفة ساعات الذروة */
@@ -654,7 +685,7 @@ export class Db {
     const buckets = new Array(24).fill(0) as number[];
     const days = new Set<string>();
     for (const c of this.checkins()) {
-      const d = c.at.slice(0, 10);
+      const d = c.date ?? c.at.slice(0, 10);
       if (d < from) continue;
       days.add(d);
       const h = new Date(c.at).getHours();

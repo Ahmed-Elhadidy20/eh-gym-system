@@ -15,6 +15,16 @@ export function ymd(d: Date): string {
   return `${y}-${m}-${day}`;
 }
 
+/** وقت الحضور بتوقيت الجهاز مع فرق التوقيت — أول ١٠ حروف فيه = يوم الحضور */
+export function nowLocalISO(): string {
+  const d = new Date();
+  const off = -d.getTimezoneOffset();
+  const sign = off >= 0 ? '+' : '-';
+  const abs = Math.abs(off);
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${ymd(d)}T${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}.000${sign}${p(Math.floor(abs / 60))}:${p(abs % 60)}`;
+}
+
 export function addDays(iso: string, days: number): string {
   const d = parseISO(iso);
   d.setDate(d.getDate() + days);
