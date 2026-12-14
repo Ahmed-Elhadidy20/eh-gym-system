@@ -1,10 +1,15 @@
-export type Role = 'admin' | 'reception' | 'viewer';
+export type Role = 'admin' | 'reception' | 'cashier' | 'viewer';
 
 export interface User {
   id: string;
   username: string;
   name: string;
+  /** الدور جوه الجيم بتاعه هو بس — مفيش دور عام */
   role: Role;
+  /** الجيم اللي المستخدم تابع ليه (فاضي = حساب مش مربوط بجيم) */
+  gymId?: string;
+  /** صاحب النظام: بيشوف كل الجيمات. العلم ده على بروفايله هو بس */
+  owner?: boolean;
   pass: string;
 }
 
@@ -190,7 +195,9 @@ export interface Gym {
   address?: string;
   phone?: string;
   createdAt: string;
-  /** uid → role داخل الجيم ده (عزل: القواعد بتقرا الخريطة دي) */
+  /** uid صاحب النظام اللي عمل الجيم */
+  ownerUid?: string;
+  /** uid → role داخل الجيم ده (مصدر الحقيقة للعزل: القواعد بتقرا الخريطة دي) */
   members?: Record<string, string>;
 }
 
