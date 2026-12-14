@@ -2,7 +2,6 @@ import { Component, inject, OnInit, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router } from '@angular/router';
 import { Auth } from '../core/auth';
-import { Db } from '../core/store';
 import { Icon } from '../shared/icon';
 import { APP_BUILD } from '../core/version';
 
@@ -15,8 +14,8 @@ import { APP_BUILD } from '../core/version';
         <div class="brand" style="padding:0">
           <div class="brand-logo"><app-icon name="dumbbell" style="width:22px;height:22px" /></div>
           <div>
-            <b style="font-size:18px">{{ gymName() }}</b>
-            <small>نظام إدارة الجيم</small>
+            <b style="font-size:18px">نظام إدارة الجيم</b>
+            <small>أعضاء واشتراكات وحضور وتقارير</small>
           </div>
         </div>
         <div style="position:relative;z-index:2">
@@ -49,7 +48,7 @@ import { APP_BUILD } from '../core/version';
             <button class="btn" type="submit" style="padding:12px" [disabled]="busy()">{{ busy() ? 'جاري الدخول...' : 'دخول' }}</button>
           </form>
           <div class="demo-box">
-            <b>محتاج حساب؟</b> كلّم صاحب الجيم — الحسابات بتتعمل من صفحة الإعدادات.
+            <b>محتاج حساب؟</b> كلّم مدير الجيم بتاعك — كل جيم ليه مستخدمينه وكلمات مروره لوحده.
           </div>
         </div>
       </section>
@@ -59,9 +58,7 @@ import { APP_BUILD } from '../core/version';
 export class LoginPage implements OnInit {
   private auth = inject(Auth);
   private router = inject(Router);
-  private db = inject(Db);
 
-  gymName = () => this.db.settings().gymName;
   readonly build = APP_BUILD;
   username = '';
   password = '';
