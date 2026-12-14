@@ -1,11 +1,11 @@
 import { computed, effect, inject, Injectable, signal } from '@angular/core';
 import {
-  collection, deleteDoc, doc, getDocs, onSnapshot, runTransaction, setDoc, updateDoc, writeBatch,
+  collection, deleteDoc, doc, getDoc, getDocs, onSnapshot, runTransaction, setDoc, updateDoc, writeBatch,
 } from 'firebase/firestore';
 import { auth, C, db as fs, P, setGymScope } from './firebase';
 import { buildSeed } from './seed';
 import {
-  Checkin, DbState, Expense, Gym, GymClass, Measurement, Member, Payment, Plan, Product, Program, PtSession, Reminder, ReminderType, Settings, ShopSale, Subscription, Trainer, User,
+  Checkin, DbState, Expense, Gym, GymClass, Measurement, Member, Payment, Plan, Product, Program, PtSession, Reminder, ReminderType, Role, Settings, ShopSale, Subscription, Trainer, User,
 } from './models';
 import { Toast } from './toast';
 import { nowLocalISO } from './util';
@@ -24,9 +24,9 @@ export interface NewSubInput {
 }
 
 const DEFAULT_SETTINGS: Settings = {
-  gymName: 'جيم أبطال الجيزة',
-  phone: '01001234567',
-  address: 'شارع الهرم، الجيزة',
+  gymName: '',
+  phone: '',
+  address: '',
   expiryAlertDays: 7,
   openTime: '08:00',
   closeTime: '23:00',
@@ -50,111 +50,187 @@ export class Db {
   readonly classes = signal<GymClass[]>([]);
   readonly users = signal<User[]>([]);
   readonly gyms = signal<Gym[]>([]);
-  readonly currentGymId = signal<string>(localStorage.getItem('eh_gym_scope') || 'main');
+  readonly currentGymId = signal<string>('');
+  /** حساب مستخدم مش مربوط بأي جيم (اتشال من الجيم) */
+  readonly noGym = signal(false);
   readonly settings = signal<Settings>(DEFAULT_SETTINGS);
   readonly ready = signal(false);
 
   private loaded = new Set<string>();
+  private expected: string[] = [];
   readonly alertDays = computed(() => this.settings().expiryAlertDays || 7);
 
   private auth = inject(Auth);
   private started = false;
+  private dataStarted = false;
   private subs: Array<() => void> = [];
+  private rootSubs: Array<() => void> = [];
 
   constructor() {
-    setGymScope(this.currentGymId());
-    // Listeners start only once a user is signed in, so an anonymous visit to the
-    // login page never hits Firestore and never burns the listener with permission-denied.
+    // مفيش أي قراءة من Firestore قبل تسجيل الدخول
     effect(() => {
       if (this.auth.user()) void this.start();
       else this.stop();
     });
   }
 
+  /**
+   * العزل: كل مستخدم بيفتح مستمعين جيم واحد بس — الجيم اللي هو عضو فيه.
+   * صاحب النظام (owner) هو الوحيد اللي بيشوف قايمة الجيمات وكل المستخدمين.
+   */
   private async start() {
     if (this.started) return;
+    const me = this.auth.user();
+    if (!me) return;
     this.started = true;
     this.loaded.clear();
-    try { await auth.currentUser?.getIdToken(); } catch { /* retry path below handles it */ }
+    this.noGym.set(false);
+    try { await auth.currentUser?.getIdToken(); } catch { /* التوكن بيتجدد لوحده */ }
     if (!this.started) return;
-    this.watch<Member>(P.members, (rows) => this.members.set(rows.sort((a, b) => a.code.localeCompare(b.code))));
-    this.watch<Plan>(P.plans, (rows) => this.plans.set(rows));
-    this.watch<Subscription>(P.subscriptions, (rows) => this.subscriptions.set(rows));
-    this.watch<Payment>(P.payments, (rows) => this.payments.set(rows));
-    this.watch<Checkin>(P.checkins, (rows) => this.checkins.set(rows));
-    this.watch<Expense>(P.expenses, (rows) => this.expenses.set(rows));
-    this.watch<Reminder>(P.reminders, (rows) => this.reminders.set(rows));
-    this.watch<PtSession>(P.ptSessions, (rows) => this.ptSessions.set(rows));
-    this.watch<Product>(P.products, (rows) => this.products.set(rows));
-    this.watch<ShopSale>(P.sales, (rows) => this.sales.set(rows));
-    this.watch<Trainer>(P.trainers, (rows) => this.trainers.set(rows));
-    this.watch<GymClass>(P.classes, (rows) => this.classes.set(rows));
-    this.watch<User>(P.users, (rows) => this.users.set(rows));
-    this.watch<Gym>(P.gyms, (rows) => {
-      const me = auth.currentUser?.uid ?? '';
-      const mine = rows.filter((g) => !!g.members && !!g.members[me]);
-      this.gyms.set(mine.sort((a, b) => a.createdAt.localeCompare(b.createdAt)));
-      // لو الجيم المحفوظ في الجهاز مش من جيمات المستخدم (اتشال منها أو كان ديمو)،
-      // ننقل لأول جيم متاح بدل ما الصفحات تفضل فاضية بأخطاء صلاحيات.
-      if (mine.length && !mine.some((g) => g.id === this.currentGymId())) {
-        setTimeout(() => this.switchGym(mine[0].id), 0);
-      }
-    });
+
+    if (me.owner) {
+      this.watchRoot<Gym>(C.gyms, (rows) => {
+        const list = rows.slice().sort((a, b) => (a.createdAt ?? '').localeCompare(b.createdAt ?? ''));
+        this.gyms.set(list);
+        if (!list.length) { this.ready.set(true); return; }
+        const saved = localStorage.getItem('eh_gym_scope');
+        const pick = list.find((g) => g.id === saved) ?? list.find((g) => g.members && g.members[me.id]) ?? list[0];
+        if (pick && pick.id !== this.currentGymId()) this.applyGym(pick.id);
+        this.startData();
+      });
+      this.watchRoot<User>(C.users, (rows) => this.users.set(rows.slice().sort((a, b) => (a.name ?? '').localeCompare(b.name ?? ''))));
+      return;
+    }
+
+    // مستخدم جيم: بيقرا جيمه هو بس — مفيش قايمة جيمات ومفيش مستخدمين من جيم تاني
+    if (!me.gymId) { this.noGym.set(true); this.ready.set(true); return; }
+    this.applyGym(me.gymId);
+    this.watchGymDoc(me.gymId, me.role === 'admin');
+    this.startData();
+  }
+
+  private applyGym(id: string) {
+    localStorage.setItem('eh_gym_scope', id);
+    this.currentGymId.set(id);
+    setGymScope(id);
+  }
+
+  /** مستمع بيانات التشغيل للجيم الحالي */
+  private startData() {
+    if (this.dataStarted || !this.currentGymId()) return;
+    this.dataStarted = true;
+    this.loaded.clear();
+    this.expected = ['members', 'plans', 'subscriptions', 'payments', 'checkins', 'expenses', 'reminders', 'ptSessions', 'products', 'sales', 'trainers', 'classes', 'settings'];
+    this.watch<Member>('members', (rows) => this.members.set(rows.sort((a, b) => (a.code ?? '').localeCompare(b.code ?? ''))));
+    this.watch<Plan>('plans', (rows) => this.plans.set(rows));
+    this.watch<Subscription>('subscriptions', (rows) => this.subscriptions.set(rows));
+    this.watch<Payment>('payments', (rows) => this.payments.set(rows));
+    this.watch<Checkin>('checkins', (rows) => this.checkins.set(rows));
+    this.watch<Expense>('expenses', (rows) => this.expenses.set(rows));
+    this.watch<Reminder>('reminders', (rows) => this.reminders.set(rows));
+    this.watch<PtSession>('ptSessions', (rows) => this.ptSessions.set(rows));
+    this.watch<Product>('products', (rows) => this.products.set(rows));
+    this.watch<ShopSale>('sales', (rows) => this.sales.set(rows));
+    this.watch<Trainer>('trainers', (rows) => this.trainers.set(rows));
+    this.watch<GymClass>('classes', (rows) => this.classes.set(rows));
     this.watchDoc<Settings>(P.settings, 'main', (data) => this.settings.set(data ?? DEFAULT_SETTINGS), 'settings');
   }
 
   readonly currentGym = computed(() => this.gyms().find((g) => g.id === this.currentGymId()));
 
-  /** التبديل بين الجيمات: بنقفل مستمعين الجيم القديم ونفتح مستمعين الجديد */
+  /** التبديل بين الجيمات — لصاحب النظام بس */
   switchGym(id: string) {
     if (!id || id === this.currentGymId()) return;
-    localStorage.setItem('eh_gym_scope', id);
-    this.currentGymId.set(id);
-    setGymScope(id);
-    this.stop();
-    this.started = false;
-    void this.start();
+    this.stopData();
+    this.applyGym(id);
+    this.startData();
     this.toast.show('اتنقلت لجيم تاني');
   }
 
+  /** إنشاء جيم جديد — صاحب النظام بس، وبيتكتب نفسه مدير جواه */
   async createGym(name: string): Promise<boolean> {
     try {
-      const id = uid();
       const me = auth.currentUser?.uid;
-      await setDoc(doc(fs, P.gyms, id), { name: name.trim(), createdAt: todayISO(), members: me ? { [me]: 'admin' } : {} });
+      if (!me) return false;
+      const id = uid();
+      await setDoc(doc(fs, C.gyms, id), {
+        name: name.trim(), createdAt: todayISO(), ownerUid: me, members: { [me]: 'admin' },
+      });
+      // إعدادات الجيم الجديد بتبدأ باسمه — مش باسم جيم تاني
+      await setDoc(doc(fs, 'gyms/' + id + '/gymSettings', 'main'), { ...DEFAULT_SETTINGS, gymName: name.trim() });
       this.switchGym(id);
       return true;
     } catch (e) { this.fail(e); return false; }
   }
 
-  /** العزل: إضافة/تعديل دور مستخدم جوه الجيم الحالي (الخريطة اللي القواعد بتقراها). */
-  async addGymMember(userId: string, role: string): Promise<boolean> {
+  /** مستخدمين الجيم الحالي (لمدير الجيم): بيقراهم من خريطة الأعضاء */
+  private async loadGymUsers(g: Gym) {
+    const rows: User[] = [];
+    for (const u of Object.keys(g.members ?? {})) {
+      try {
+        const snap = await getDoc(doc(fs, C.users, u));
+        if (snap.exists()) {
+          const d = snap.data() as Omit<User, 'id' | 'pass'>;
+          rows.push({ ...d, id: snap.id, pass: '' });
+        } else {
+          rows.push({ id: u, name: 'مستخدم', username: '', role: (g.members?.[u] as Role) ?? 'viewer', gymId: g.id, pass: '' });
+        }
+      } catch { /* بروفايل مش مقروء — مش مشكلة */ }
+    }
+    this.users.set(rows.sort((a, b) => (a.name ?? '').localeCompare(b.name ?? '')));
+  }
+
+  /** إضافة/تعديل مستخدم جوه جيم: الخريطة في مستند الجيم + الجيم والدور في بروفايله */
+  async saveGymUser(userId: string, data: { name: string; username?: string; role: Role; gymId: string }): Promise<boolean> {
     try {
-      const g = this.gyms().find((x) => x.id === this.currentGymId());
-      const members = { ...(g?.members ?? {}), [userId]: role };
-      await setDoc(doc(fs, P.gyms, this.currentGymId()), { members }, { merge: true });
+      const g = this.gyms().find((x) => x.id === data.gymId);
+      const members = { ...(g?.members ?? {}), [userId]: data.role };
+      await setDoc(doc(fs, C.gyms, data.gymId), { members }, { merge: true });
+      await setDoc(doc(fs, C.users, userId), {
+        name: data.name, role: data.role, gymId: data.gymId,
+        ...(data.username ? { username: data.username } : {}),
+      }, { merge: true });
+      if (this.auth.user()?.id === userId) await this.auth.reload();
+      if (!this.auth.isOwner() && this.currentGymId() === data.gymId) await this.loadGymUsers({ ...(g as Gym), members });
       return true;
     } catch (e) { this.fail(e); return false; }
   }
 
-  async removeGymMember(userId: string): Promise<boolean> {
+  /** شيل مستخدم من الجيم (واحد مشي): بيتشال من الخريطة وبروفايله يتفصل عن الجيم */
+  async removeGymUser(userId: string, gymId: string): Promise<boolean> {
     try {
-      const g = this.gyms().find((x) => x.id === this.currentGymId());
+      const g = this.gyms().find((x) => x.id === gymId);
       const members = { ...(g?.members ?? {}) };
       delete members[userId];
-      await setDoc(doc(fs, P.gyms, this.currentGymId()), { members }, { merge: true });
+      await setDoc(doc(fs, C.gyms, gymId), { members }, { merge: true });
+      await setDoc(doc(fs, C.users, userId), { gymId: '', role: 'viewer' }, { merge: true });
+      if (!this.auth.isOwner()) await this.loadGymUsers({ ...(g as Gym), members });
       return true;
     } catch (e) { this.fail(e); return false; }
   }
 
+  /** إغلاق كل المستمعين (خروج) */
   private stop() {
+    this.stopData();
+    for (const u of this.rootSubs) { try { u(); } catch { /* already closed */ } }
+    this.rootSubs = [];
+    this.started = false;
+    this.noGym.set(false);
+    this.users.set([]);
+    this.gyms.set([]);
+    this.currentGymId.set('');
+  }
+
+  /** إغلاق مستمعين بيانات الجيم بس (تبديل جيم) */
+  private stopData() {
     for (const u of this.subs) { try { u(); } catch { /* already closed */ } }
     this.subs = [];
-    this.started = false;
+    this.dataStarted = false;
     this.loaded.clear();
     this.ready.set(false);
     this.members.set([]); this.plans.set([]); this.subscriptions.set([]); this.payments.set([]);
-    this.checkins.set([]); this.expenses.set([]); this.reminders.set([]); this.ptSessions.set([]); this.products.set([]); this.sales.set([]); this.trainers.set([]); this.classes.set([]); this.users.set([]);
+    this.checkins.set([]); this.expenses.set([]); this.reminders.set([]); this.ptSessions.set([]);
+    this.products.set([]); this.sales.set([]); this.trainers.set([]); this.classes.set([]);
     this.settings.set(DEFAULT_SETTINGS);
   }
 
@@ -185,6 +261,36 @@ export class Db {
     this.subs.push(un);
   }
 
+  /** مستمع على مستوى الحساب (قايمة الجيمات/المستخدمين — لصاحب النظام بس) */
+  private watchRoot<T>(coll: string, apply: (rows: T[]) => void) {
+    const un = onSnapshot(collection(fs, coll), (snap) => {
+      apply(snap.docs.map((d) => ({ id: d.id, ...(d.data() as object) })) as T[]);
+    }, () => { /* مش مسموح: مفيش قايمة */ });
+    this.rootSubs.push(un);
+  }
+
+  /** مستند الجيم بتاع المستخدم — ومنه خريطة الأعضاء لمستخدمين الجيم */
+  private watchGymDoc(gymId: string, withUsers: boolean) {
+    let attempt = 0;
+    const open = () => {
+      const un = onSnapshot(doc(fs, C.gyms, gymId), (snap) => {
+        const g = snap.exists() ? ({ id: snap.id, ...(snap.data() as object) } as Gym) : undefined;
+        this.gyms.set(g ? [g] : []);
+        if (withUsers && g) void this.loadGymUsers(g);
+      }, (err) => {
+        try { un(); } catch { /* noop */ }
+        if ((err as { code?: string }).code === 'permission-denied' && attempt < 2) {
+          attempt++;
+          setTimeout(open, 800 * attempt);
+          return;
+        }
+        this.toast.show('مش قادر أحمّل بيانات الجيم — كلّم مدير الجيم', 'err');
+      });
+      this.rootSubs.push(un);
+    };
+    open();
+  }
+
   private watchDoc<T>(coll: string, id: string, apply: (data: T | undefined) => void, key: string, attempt = 0) {
     let un: () => void = () => {};
     let closed = false;
@@ -208,7 +314,7 @@ export class Db {
 
   private markLoaded(name: string) {
     this.loaded.add(name);
-    if (this.loaded.size >= 14) this.ready.set(true);
+    if (this.expected.length && this.loaded.size >= this.expected.length) this.ready.set(true);
   }
 
   // ---------- derived ----------
@@ -881,12 +987,7 @@ export class Db {
     void this.patch(P.classes, classId, { memberIds: ids });
   }
 
-  // ---------- users & settings ----------
-  updateUser(id: string, patch: Partial<User>) {
-    const { id: _omit, pass: _pass, ...rest } = patch;
-    void this.patch(P.users, id, rest);
-  }
-
+  // ---------- settings ----------
   updateSettings(patch: Partial<Settings>) { void this.put(P.settings, 'main', patch); }
 
   // ---------- reminders (WhatsApp) ----------
@@ -1105,4 +1206,4 @@ export class Db {
       return false;
     }
   }
-}
+                                                                  }
