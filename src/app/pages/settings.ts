@@ -9,10 +9,11 @@ import { Db } from '../core/store';
 import { Toast } from '../core/toast';
 import { Confirm } from '../core/confirm';
 import { Icon } from '../shared/icon';
+import { BackupCard } from '../core/backup/backup-card';
 
 @Component({
   selector: 'app-settings',
-  imports: [FormsModule, Icon],
+  imports: [FormsModule, Icon, BackupCard],
   template: `
     <div class="split">
       <div style="display:flex;flex-direction:column;gap:16px;min-width:0">
@@ -142,22 +143,7 @@ import { Icon } from '../shared/icon';
           </div>
         </div>
 
-        @if (auth.isAdmin()) {
-          <div class="card">
-            <div class="card-head"><h3>نسخ احتياطي واسترجاع</h3></div>
-            <div class="card-body" style="display:flex;flex-direction:column;gap:10px">
-              <button class="btn ghost" (click)="downloadBackup()">تنزيل نسخة احتياطية (JSON)</button>
-              <label class="btn ghost" style="cursor:pointer">
-                استرجاع من ملف
-                <input type="file" accept="application/json" style="display:none" (change)="restore($event)" />
-              </label>
-              <button class="btn ghost" (click)="seed()">تحميل بيانات الديمو</button>
-              <button class="btn danger" (click)="wipeDemo()">امسح بيانات الديمو (قبل التسليم)</button>
-              <p class="cell-sub">المسح بيشيل الأعضاء والاشتراكات والمدفوعات والحضور والمصروفات والتذكيرات والمدربين والحصص — وبيسيب الحسابات والإعدادات. خد نسخة احتياطية الأول.</p>
-              <p class="cell-sub">النسخة الاحتياطية بتشمل الأعضاء والباقات والاشتراكات والمدفوعات والحضور والمدربين والحصص والإعدادات.</p>
-            </div>
-          </div>
-        }
+        @if (auth.isAdmin()) { <app-backup-card /> }
 
         <div class="card">
           <div class="card-head"><h3>عن النظام</h3></div>
@@ -400,16 +386,6 @@ export class SettingsPage {
     if (ok) { this.newPass = ''; this.newPass2 = ''; }
   }
 
-  downloadBackup() {
-    const blob = new Blob([this.db.exportBackup()], { type: 'application/json' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = 'gym-backup-' + new Date().toISOString().slice(0, 10) + '.json';
-    a.click();
-    URL.revokeObjectURL(a.href);
-    this.toast.show('تم تنزيل النسخة الاحتياطية');
-  }
-
   restore(ev: Event) {
     const input = ev.target as HTMLInputElement;
     const file = input.files?.[0];
@@ -430,7 +406,6 @@ export class SettingsPage {
       { title: 'مسح بيانات الديمو', okLabel: 'نعم، امسح' },
     );
     if (!ok) return;
-    this.downloadBackup();
     await this.db.wipeData();
     this.toast.show('اتمسحت البيانات — خد نسخة احتياطية لو محتاج ترجعها');
   }
