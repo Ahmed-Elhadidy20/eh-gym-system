@@ -6,6 +6,14 @@ import { Role, User } from './models';
 
 const DOMAIN = '@ehgym.app';
 
+interface ProfileDoc {
+  name?: string;
+  username?: string;
+  role?: Role;
+  gymId?: string;
+  owner?: boolean;
+}
+
 @Injectable({ providedIn: 'root' })
 export class Auth {
   private current = signal<User | null>(null);
@@ -15,8 +23,19 @@ export class Auth {
   readonly ready = this.readySig.asReadonly();
   readonly isLoggedIn = computed(() => !!this.current());
   readonly role = computed<Role | null>(() => this.current()?.role ?? null);
-  readonly canWrite = computed(() => this.current()?.role === 'admin' || this.current()?.role === 'reception');
-  readonly isAdmin = computed(() => this.current()?.role === 'admin');
+  /** الجيم اللي المستخدم ده تابع ليه */
+  readonly gymId = computed(() => this.current()?.gymId ?? '');
+  /** صاحب النظام: هو الوحيد اللي بيشوف قايمة الجيمات وكل المستخدمين */
+  readonly isOwner = computed(() => this.current()?.owner === true);
+  /** مدير جيم أو صاحب النظام */
+  readonly isAdmin = computed(() => this.isOwner() || this.current()?.role === 'admin');
+  readonly canWrite = computed(() => {
+    if (this.isOwner()) return true;
+    const r = this.current()?.role;
+    return r === 'admin' || r === 'reception' || r === 'cashier';
+  });
+  /** مينفعش يفتح شاشة المستخدمين والإعدادات */
+  readonly canManageUsers = computed(() => this.isOwner() || this.current()?.role === 'admin');
 
   constructor() {
     onAuthStateChanged(auth, async (fb) => {
@@ -29,17 +48,28 @@ export class Auth {
   private async loadProfile(uid: string, email: string | null) {
     try {
       const snap = await getDoc(doc(db, 'gymUsers', uid));
-      const data = snap.data() as { name?: string; username?: string; role?: Role } | undefined;
+      const data = snap.data() as ProfileDoc | undefined;
       this.current.set({
         id: uid,
         username: data?.username ?? (email ?? '').split('@')[0],
         name: data?.name ?? 'مستخدم',
         role: data?.role ?? 'viewer',
+        gymId: data?.gymId ?? '',
+        owner: data?.owner === true,
         pass: '',
       });
     } catch {
-      this.current.set({ id: uid, username: (email ?? '').split('@')[0], name: 'مستخدم', role: 'viewer', pass: '' });
+      this.current.set({
+        id: uid, username: (email ?? '').split('@')[0], name: 'مستخدم',
+        role: 'viewer', gymId: '', owner: false, pass: '',
+      });
     }
+  }
+
+  /** بعد ما مدير الجيم يعدّل بيانات المستخدم الحالي */
+  async reload() {
+    const fb = auth.currentUser;
+    if (fb) await this.loadProfile(fb.uid, fb.email);
   }
 
   whenReady(): Promise<void> {
