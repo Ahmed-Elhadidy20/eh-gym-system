@@ -4,78 +4,99 @@ service cloud.firestore {
 
     // ---------- helpers ----------
     function signedIn() { return request.auth != null; }
-    // بيانات الجيم نفسه (فيه خريطة الأعضاء: uid → الدور)
-    function gymData(gymId) { return get(/databases/$(database)/documents/gyms/$(gymId)).data; }
-    // دور المستخدم الحالي جوه الجيم ده تحديدًا — مفيش دور من جيم تاني بيفتح حاجة هنا
-    function gymRole(gymId) { return signedIn() ? gymData(gymId).members[request.auth.uid] : null; }
-    function inGym(gymId) { return gymRole(gymId) != null; }
-    function gymStaff(gymId) { return gymRole(gymId) == 'admin' || gymRole(gymId) == 'reception'; }
-    function gymAdmin(gymId) { return gymRole(gymId) == 'admin'; }
+    function uid() { return request.auth.uid; }
 
-    // الملف الشخصي (اسم/اسم مستخدم/دور للعرض بس — مفيش بيانات تشغيل)
-    function myRole() { return get(/databases/$(database)/documents/gymUsers/$(request.auth.uid)).data.role; }
-    function isAdmin() { return signedIn() && myRole() == 'admin'; }
-    function isBootstrap() { return signedIn() && request.auth.token.email == 'admin@ehgym.app'; }
+    // بروفايل المستخدم الحالي: فيه جيمه ودوره جواه. مفيش دور عام في النظام كله.
+    function me() { return get(/databases/$(database)/documents/gymUsers/$(uid())).data; }
 
-    match /gymUsers/{uid} {
-      allow read: if signedIn() && (uid == request.auth.uid || isAdmin());
-      allow create: if isBootstrap() || isAdmin();
-      allow update: if isAdmin() || (uid == request.auth.uid && request.resource.data.role == resource.data.role);
-      allow delete: if isAdmin();
+    // المالك (صاحب النظام) بس: علم على بروفايله هو لوحده، محدش تاني يقدر يحطه لنفسه
+    function isOwner() { return signedIn() && me().get('owner', false) == true; }
+
+    function gymDoc(gymId) { return get(/databases/$(database)/documents/gyms/$(gymId)).data; }
+    // الدور جوه الجيم ده تحديدًا — دور من جيم تاني مش بيفتح أي حاجة هنا
+    function roleIn(gymId) { return signedIn() ? gymDoc(gymId).members[uid()] : null; }
+    function memberOf(gymId) { return roleIn(gymId) != null; }
+    function staffOf(gymId) { return roleIn(gymId) in ['admin', 'reception', 'cashier']; }
+    function adminOf(gymId) { return roleIn(gymId) == 'admin'; }
+
+    // ---------- بروفايلات المستخدمين ----------
+    match /gymUsers/{userId} {
+      // المستخدم بيقرا بروفايله، وزمايله في نفس الجيم (للعرض)، والمالك بيقرا الكل
+      allow get: if signedIn() && (userId == uid() || isOwner() || (me().get('gymId', '') != '' && resource.data.get('gymId', '') == me().get('gymId', '')));
+      // قايمة المستخدمين الكاملة للمالك بس — مش لأي مدير جيم
+      allow list: if isOwner();
+
+      // إنشاء بروفايل: المالك، أو مدير جيم بيضيف مستخدم لجيمه هو
+      allow create: if signedIn()
+        && request.resource.data.get('owner', false) != true
+        && (isOwner() || adminOf(request.resource.data.gymId));
+
+      allow update: if signedIn() && (
+        isOwner()
+        // المستخدم بيعدّل اسمه واسم المستخدم بتاعه بس — مش دوره ولا جيمه
+        || (userId == uid() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'username']))
+        // مدير الجيم بيضيف/يعدّل/يشيل مستخدمين جوه جيمه هو بس
+        || (adminOf(resource.data.gymId)
+            && request.resource.data.get('owner', false) == resource.data.get('owner', false)
+            && (request.resource.data.get('gymId', '') == '' || adminOf(request.resource.data.gymId))
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'username', 'role', 'gymId']))
+      );
+      allow delete: if isOwner();
+    }
+
+    // ---------- الجيمات ----------
+    match /gyms/{gymId} {
+      // بيانات الجيم لعضويته بس (والمالك). قايمة الجيمات للمالك بس.
+      allow get: if memberOf(gymId) || isOwner();
+      allow list: if isOwner();
+      // إنشاء جيم: اللي بيعمله لازم يكتب نفسه مدير جواه
+      allow create: if signedIn()
+        && request.resource.data.members[uid()] == 'admin'
+        && request.resource.data.ownerUid == uid();
+      allow update, delete: if adminOf(gymId) || isOwner();
     }
 
     // ---------- بيانات التشغيل: كلها تحت gyms/<gymId>/... ----------
-    match /gyms/{gymId} {
-      // القائمة (الاسم والتواريخ) لأي مستخدم مسجل، لكن فتح بيانات جيم لازم عضوية فيه
-      allow list: if signedIn();
-      allow get: if inGym(gymId) || isAdmin();
-      // إنشاء جيم جديد: اللي بيعمله لازم يكتب نفسه أدمن جواه
-      allow create: if signedIn() && request.resource.data.members[request.auth.uid] == 'admin';
-      allow update, delete: if gymAdmin(gymId);
-    }
-
     match /gyms/{gymId}/{col}/{docId} {
-      allow read: if inGym(gymId);
-      // التشغيل اليومي: مدير أو استقبال — الحضور ليه قاعدة لوحده تحت (منع التكرار من السيرفر)
-      allow create, update: if gymStaff(gymId) && !(col in ['gymExpenses', 'gymBackups', 'gymSettings', 'gymCheckins']);
-      allow delete: if gymAdmin(gymId) && col != 'gymCheckins';
-      // المصروفات والنسخ والإعدادات: مدير الجيم بس
-      allow read, write: if gymAdmin(gymId) && col in ['gymExpenses', 'gymBackups', 'gymSettings'];
+      allow read: if memberOf(gymId) || isOwner();
+      // التشغيل اليومي: مدير أو استقبال أو كاشير — الحضور ليه قاعدة لوحده تحت
+      allow create, update: if staffOf(gymId) && !(col in ['gymExpenses', 'gymBackups', 'gymSettings', 'gymCheckins']);
+      allow delete: if adminOf(gymId) && !(col in ['gymCheckins', 'gymExpenses', 'gymBackups', 'gymSettings']);
+      // المصروفات والنسخ والإعدادات: مدير الجيم (أو المالك) بس
+      allow create, update, delete: if (adminOf(gymId) || isOwner()) && col in ['gymExpenses', 'gymBackups', 'gymSettings'];
     }
 
     // ---------- الحضور: منع تسجيل نفس العضو مرتين في نفس اليوم من السيرفر ----------
-    // المستند لازم يكون بمعرّف c_<كود العضو>_<اليوم> ومينفعش يتعمل تاني لو موجود،
-    // فحتى لو حد نادى الـAPI مباشرة مش هيقدر يسجّل حضور مكرر.
     match /gyms/{gymId}/gymCheckins/{docId} {
-      allow read: if inGym(gymId);
-      allow create: if gymStaff(gymId)
+      allow read: if memberOf(gymId) || isOwner();
+      allow create: if staffOf(gymId)
         && request.resource.data.memberId is string
         && request.resource.data.date is string
         && request.resource.data.at is string
         && docId == 'c_' + request.resource.data.memberId + '_' + request.resource.data.date
         && request.resource.data.at.split('T')[0] == request.resource.data.date
         && !exists(/databases/$(database)/documents/gyms/$(gymId)/gymCheckins/$(docId));
-      // التعديل الوحيد المسموح: وقت الخروج (outAt) — ممنوع تغيير العضو أو اليوم أو الوقت
-      allow update: if gymStaff(gymId)
+      // التعديل الوحيد المسموح: وقت الخروج (outAt)
+      allow update: if staffOf(gymId)
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['outAt']);
       // تراجع الاستقبال عن تسجيل غلط
-      allow delete: if gymStaff(gymId);
+      allow delete: if staffOf(gymId);
     }
 
     // ---------- المجموعات القديمة (قبل تعدد الجيمات) — مقفولة، البيانات اتنقلت ----------
-    match /gymMembers/{id} { allow read, write: if isBootstrap(); }
-    match /gymPlans/{id} { allow read, write: if isBootstrap(); }
-    match /gymSubscriptions/{id} { allow read, write: if isBootstrap(); }
-    match /gymPayments/{id} { allow read, write: if isBootstrap(); }
-    match /gymCheckins/{id} { allow read, write: if isBootstrap(); }
-    match /gymPtSessions/{id} { allow read, write: if isBootstrap(); }
-    match /gymProducts/{id} { allow read, write: if isBootstrap(); }
-    match /gymSales/{id} { allow read, write: if isBootstrap(); }
-    match /gymReminders/{id} { allow read, write: if isBootstrap(); }
-    match /gymExpenses/{id} { allow read, write: if isBootstrap(); }
-    match /gymTrainers/{id} { allow read, write: if isBootstrap(); }
-    match /gymClasses/{id} { allow read, write: if isBootstrap(); }
-    match /gymBackups/{id} { allow read, write: if isBootstrap(); }
-    match /gymSettings/{id} { allow read, write: if isBootstrap(); }
+    match /gymMembers/{id} { allow read, write: if isOwner(); }
+    match /gymPlans/{id} { allow read, write: if isOwner(); }
+    match /gymSubscriptions/{id} { allow read, write: if isOwner(); }
+    match /gymPayments/{id} { allow read, write: if isOwner(); }
+    match /gymCheckins/{id} { allow read, write: if isOwner(); }
+    match /gymPtSessions/{id} { allow read, write: if isOwner(); }
+    match /gymProducts/{id} { allow read, write: if isOwner(); }
+    match /gymSales/{id} { allow read, write: if isOwner(); }
+    match /gymReminders/{id} { allow read, write: if isOwner(); }
+    match /gymExpenses/{id} { allow read, write: if isOwner(); }
+    match /gymTrainers/{id} { allow read, write: if isOwner(); }
+    match /gymClasses/{id} { allow read, write: if isOwner(); }
+    match /gymBackups/{id} { allow read, write: if isOwner(); }
+    match /gymSettings/{id} { allow read, write: if isOwner(); }
   }
 }
