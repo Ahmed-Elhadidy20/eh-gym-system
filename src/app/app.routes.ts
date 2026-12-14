@@ -1,5 +1,5 @@
 import { Routes } from '@angular/router';
-import { adminGuard, authGuard } from './core/guards';
+import { authGuard } from './core/guards';
 
 export const routes: Routes = [
   { path: 'welcome', loadComponent: () => import('./pages/welcome').then((m) => m.WelcomePage), title: 'نظام إدارة الجيم' },
@@ -24,7 +24,7 @@ export const routes: Routes = [
       { path: 'expenses', loadComponent: () => import('./pages/expenses').then((m) => m.ExpensesPage), title: 'المصروفات | نظام إدارة الجيم' },
       { path: 'payments', loadComponent: () => import('./pages/payments').then((m) => m.PaymentsPage), title: 'المدفوعات | نظام إدارة الجيم' },
       { path: 'reports', loadComponent: () => import('./pages/reports').then((m) => m.ReportsPage), title: 'التقارير | نظام إدارة الجيم' },
-      { path: 'settings', canActivate: [adminGuard], loadComponent: () => import('./pages/settings').then((m) => m.SettingsPage), title: 'الإعدادات | نظام إدارة الجيم' },
+      { path: 'settings', loadComponent: () => import('./pages/settings').then((m) => m.SettingsPage), title: 'الإعدادات | نظام إدارة الجيم' },
     ],
   },
   { path: '**', redirectTo: '' },
