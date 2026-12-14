@@ -47,6 +47,23 @@ import { APP_BUILD } from '../core/version';
             @if (error()) { <div class="err-msg">{{ error() }}</div> }
             <button class="btn" type="submit" style="padding:12px" [disabled]="busy()">{{ busy() ? 'جاري الدخول...' : 'دخول' }}</button>
           </form>
+          @if (!resetOpen()) {
+            <button class="link" type="button" (click)="resetOpen.set(true)" style="margin-top:10px">نسيت كلمة المرور؟</button>
+          } @else {
+            <div class="field" style="margin-top:12px">
+              <label for="re">إيميل الاسترجاع</label>
+              <input id="re" name="re" [(ngModel)]="resetEmail" type="email" inputmode="email" autocomplete="email"
+                     placeholder="الإيميل اللي سجّلته في الإعدادات" />
+              <small class="sub" style="display:block;margin-top:6px">
+                لو حسابك لسه باسم مستخدم بس ومفيش إيميل مسجّل، كلّم صاحب النظام وهو يرجّعهولك.
+              </small>
+              @if (resetMsg()) { <div class="err-msg">{{ resetMsg() }}</div> }
+              <div style="display:flex;gap:8px;margin-top:8px">
+                <button class="btn" type="button" (click)="sendReset()" [disabled]="busy()">ابعت رابط الاسترجاع</button>
+                <button class="btn ghost" type="button" (click)="resetOpen.set(false); resetMsg.set('')">إلغاء</button>
+              </div>
+            </div>
+          }
           <div class="demo-box">
             <b>محتاج حساب؟</b> كلّم مدير الجيم بتاعك — كل جيم ليه مستخدمينه وكلمات مروره لوحده.
           </div>
@@ -62,12 +79,41 @@ export class LoginPage implements OnInit {
   readonly build = APP_BUILD;
   username = '';
   password = '';
+  resetOpen = signal(false);
+  resetEmail = '';
+  resetMsg = signal('');
   error = signal('');
   busy = signal(false);
 
   async ngOnInit() {
     await this.auth.whenReady();
-    if (this.auth.isLoggedIn()) this.router.navigate(['/dashboard']);
+    // لينك الديمو من البورتفوليو: /login?demo=1 يملّي حساب العرض ويدخل لوحده
+    const demo = new URLSearchParams(location.search).get('demo');
+    if (demo && this.auth.isLoggedIn() && this.auth.user()?.username !== 'gymdemo') {
+      // داخل بحساب تاني (مالك أو استقبال) — بنخرج الأول عشان مايفتحش جيم حقيقي من لينك ديمو
+      await this.auth.logout();
+    }
+    if (this.auth.isLoggedIn()) {
+      this.router.navigate(['/dashboard']);
+      return;
+    }
+    if (demo) {
+      this.username = 'gymdemo';
+      this.password = 'Demo2026!';
+      await this.submit();
+    }
+  }
+
+  async sendReset() {
+    const email = this.resetEmail.trim();
+    this.resetMsg.set('');
+    if (!email.includes('@')) { this.resetMsg.set('اكتب الإيميل كامل'); return; }
+    this.busy.set(true);
+    const ok = await this.auth.sendReset(email);
+    this.busy.set(false);
+    this.resetMsg.set(ok
+      ? 'لو الإيميل ده مسجّل عندنا، رابط تعيين كلمة مرور جديدة وصلك على بريدك.'
+      : 'مقدرتش أبعت الرابط — تأكد من الإيميل أو كلّم صاحب النظام.');
   }
 
   async submit() {
