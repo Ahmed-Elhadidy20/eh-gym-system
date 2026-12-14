@@ -82,21 +82,5 @@ service cloud.firestore {
       // تراجع الاستقبال عن تسجيل غلط
       allow delete: if staffOf(gymId);
     }
-
-    // ---------- المجموعات القديمة (قبل تعدد الجيمات) — مقفولة، البيانات اتنقلت ----------
-    match /gymMembers/{id} { allow read, write: if isOwner(); }
-    match /gymPlans/{id} { allow read, write: if isOwner(); }
-    match /gymSubscriptions/{id} { allow read, write: if isOwner(); }
-    match /gymPayments/{id} { allow read, write: if isOwner(); }
-    match /gymCheckins/{id} { allow read, write: if isOwner(); }
-    match /gymPtSessions/{id} { allow read, write: if isOwner(); }
-    match /gymProducts/{id} { allow read, write: if isOwner(); }
-    match /gymSales/{id} { allow read, write: if isOwner(); }
-    match /gymReminders/{id} { allow read, write: if isOwner(); }
-    match /gymExpenses/{id} { allow read, write: if isOwner(); }
-    match /gymTrainers/{id} { allow read, write: if isOwner(); }
-    match /gymClasses/{id} { allow read, write: if isOwner(); }
-    match /gymBackups/{id} { allow read, write: if isOwner(); }
-    match /gymSettings/{id} { allow read, write: if isOwner(); }
   }
 }
