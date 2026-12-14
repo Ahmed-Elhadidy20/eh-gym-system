@@ -1,7 +1,8 @@
-import { Component, computed, inject, signal } from '@angular/core';
+import { Component, computed, effect, inject, signal } from '@angular/core';
 import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { Auth } from '../core/auth';
 import { Db } from '../core/store';
+import { Backup } from '../core/backup/backup';
 import { Icon } from '../shared/icon';
 
 @Component({
@@ -66,10 +67,13 @@ export class Shell {
   private auth = inject(Auth);
   db = inject(Db);
   private router = inject(Router);
+  private backup = inject(Backup);
 
   open = signal(false);
 
   constructor() {
+    // نسخة محلية تلقائية أول ما النظام يفتح، ومحاولة رفع أي نسخة معلّقة
+    effect(() => { if (this.db.ready()) void this.backup.autoStart(); });
     this.router.events.subscribe((e) => {
       if (e instanceof NavigationEnd) { this.url.set(e.urlAfterRedirects); this.open.set(false); }
     });
