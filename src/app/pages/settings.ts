@@ -143,6 +143,24 @@ import { BackupCard } from '../core/backup/backup-card';
           </div>
         </div>
 
+        @if (auth.isAdmin()) {
+          <div class="card">
+            <div class="card-head"><h3>إيميل الاسترجاع</h3></div>
+            <div class="card-body">
+              <p style="margin:0 0 10px;font-size:13.5px;color:#475569;line-height:1.8">
+                حوّل حسابك لإيميلك الحقيقي عشان لو نسيت كلمة المرور تقدر تعيّن واحدة جديدة بنفسك من شاشة الدخول
+                («نسيت كلمة المرور؟»). من غير الإيميل ده، استرجاع الباسورد محتاج صاحب النظام.
+              </p>
+              <div class="form-grid">
+                <div class="field full"><label>الإيميل</label><input type="email" [(ngModel)]="recoveryEmail" placeholder="name@example.com" /></div>
+                <div class="field full"><label>كلمة المرور الحالية (للتأكيد)</label><input type="password" [(ngModel)]="recoveryPass" /></div>
+              </div>
+              @if (recoveryMsg()) { <div style="margin-top:8px;font-size:13px">{{ recoveryMsg() }}</div> }
+              <div style="margin-top:12px"><button class="btn ghost" (click)="saveRecoveryEmail()">حفظ الإيميل</button></div>
+            </div>
+          </div>
+        }
+
         @if (auth.isAdmin()) { <app-backup-card /> }
 
         <div class="card">
@@ -246,6 +264,9 @@ export class SettingsPage {
   editingUser = signal<User | null>(null);
   uForm: { name: string; role: Role; gymId: string } = { name: '', role: 'reception', gymId: '' };
   newPass = '';
+  recoveryEmail = '';
+  recoveryPass = '';
+  recoveryMsg = signal('');
   newPass2 = '';
   newOpen = signal(false);
   nBusy = signal(false);
@@ -376,6 +397,16 @@ export class SettingsPage {
       if (secondary) { try { await deleteApp(secondary); } catch { /* ignore */ } }
       this.nBusy.set(false);
     }
+  }
+
+  async saveRecoveryEmail() {
+    this.recoveryMsg.set('');
+    const email = this.recoveryEmail.trim();
+    if (!email.includes('@')) { this.recoveryMsg.set('اكتب الإيميل كامل'); return; }
+    if (!this.recoveryPass) { this.recoveryMsg.set('اكتب كلمة المرور الحالية للتأكيد'); return; }
+    const err = await this.auth.changeEmail(email, this.recoveryPass);
+    this.recoveryMsg.set(err ?? 'تم — من دلوقتي تقدر تدخل وتسترجع كلمة المرور بالإيميل ده');
+    if (!err) { this.recoveryPass = ''; this.recoveryEmail = ''; }
   }
 
   async changePass() {
