@@ -1,5 +1,8 @@
 import { computed, Injectable, signal } from '@angular/core';
-import { onAuthStateChanged, signInWithEmailAndPassword, signOut, updatePassword } from 'firebase/auth';
+import {
+  EmailAuthProvider, onAuthStateChanged, reauthenticateWithCredential, sendPasswordResetEmail,
+  signInWithEmailAndPassword, signOut, updateEmail, updatePassword,
+} from 'firebase/auth';
 import { doc, getDoc } from 'firebase/firestore';
 import { auth, db } from './firebase';
 import { Role, User } from './models';
@@ -81,13 +84,47 @@ export class Auth {
     });
   }
 
-  async login(username: string, pass: string): Promise<boolean> {
+  /**
+   * الدخول باسم المستخدم (المعتاد) أو بالإيميل الكامل.
+   * الإيميل مفيد للمالك: لما يحوّل حسابه لإيميله الحقيقي بيقدر يسترجع كلمة المرور بنفسه.
+   */
+  async login(usernameOrEmail: string, pass: string): Promise<boolean> {
+    const raw = usernameOrEmail.trim();
+    const email = raw.includes('@') ? raw.toLowerCase() : raw.toLowerCase() + DOMAIN;
     try {
-      const cred = await signInWithEmailAndPassword(auth, username.trim().toLowerCase() + DOMAIN, pass);
+      const cred = await signInWithEmailAndPassword(auth, email, pass);
       await this.loadProfile(cred.user.uid, cred.user.email);
       return true;
     } catch {
       return false;
+    }
+  }
+
+  /** رابط استرجاع كلمة المرور على الإيميل — مجاني بالكامل من Firebase. */
+  async sendReset(email: string): Promise<boolean> {
+    try {
+      await sendPasswordResetEmail(auth, email.trim().toLowerCase());
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** تحويل حساب المالك لإيميله الحقيقي، عشان يقدر يسترجع كلمة المرور لو نسيها. */
+  async changeEmail(newEmail: string, currentPass: string): Promise<string | null> {
+    const u = auth.currentUser;
+    if (!u || !u.email) return 'مفيش حساب مفتوح';
+    try {
+      const cred = EmailAuthProvider.credential(u.email, currentPass);
+      await reauthenticateWithCredential(u, cred);
+      await updateEmail(u, newEmail.trim().toLowerCase());
+      return null;
+    } catch (e) {
+      const code = (e as { code?: string })?.code ?? '';
+      if (code === 'auth/wrong-password' || code === 'auth/invalid-credential') return 'كلمة المرور الحالية غلط';
+      if (code === 'auth/email-already-in-use') return 'الإيميل ده مستخدم في حساب تاني';
+      if (code === 'auth/invalid-email') return 'صيغة الإيميل غلط';
+      return 'مقدرتش أغيّر الإيميل — جرّب تاني';
     }
   }
 
