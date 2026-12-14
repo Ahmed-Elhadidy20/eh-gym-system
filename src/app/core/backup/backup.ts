@@ -1,6 +1,7 @@
 import { Injectable, computed, inject, signal } from '@angular/core';
-import { GoogleAuthProvider, signInWithPopup, signOut, User as FbUser } from 'firebase/auth';
-import { auth } from '../firebase';
+import { GoogleAuthProvider, getAuth, signInWithPopup, signOut, User as FbUser } from 'firebase/auth';
+import { deleteApp, initializeApp } from 'firebase/app';
+import { firebaseConfig } from '../firebase';
 import { Db } from '../store';
 
 /**
@@ -17,6 +18,13 @@ const STORE = 'kv';
 const LOCAL_KEY = 'local-backup';
 const META_KEY = 'backup-meta';
 const SCOPES = ['https://www.googleapis.com/auth/drive.appdata'];
+
+/**
+ * ربط درايف بيفتح نافذة جوجل. لو استخدمنا auth الأساسي، الجلسة بتتبدّل بحساب جوجل
+ * والمستخدم بيطلع «مش مربوط بأي جيم». فبنستخدم نسخة Firebase تانية للربط بس.
+ */
+const DRIVE_APP = 'eh-drive-link';
+const driveAuth = () => getAuth(initializeApp(firebaseConfig, DRIVE_APP));
 
 export interface BackupMeta {
   lastLocalAt?: string;
@@ -136,7 +144,7 @@ export class Backup {
       const provider = new GoogleAuthProvider();
       provider.addScope('https://www.googleapis.com/auth/drive.appdata');
       provider.setCustomParameters({ prompt: 'consent' });
-      const cred = await signInWithPopup(auth, provider);
+      const cred = await signInWithPopup(driveAuth(), provider);
       const token = (cred as unknown as { _tokenResponse?: { oauthAccessToken?: string } })._tokenResponse?.oauthAccessToken;
       const access = token ?? (await cred.user.getIdToken());
       this.token = access;
@@ -160,7 +168,7 @@ export class Backup {
   async signOutGoogle(): Promise<void> {
     this.token = null;
     this.googleUser.set(null);
-    try { await signOut(auth); } catch { /* ignore */ }
+    try { await signOut(driveAuth()); } catch { /* ignore */ }
   }
 
   private async driveToken(): Promise<string | null> {
