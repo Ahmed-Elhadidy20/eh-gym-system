@@ -47,7 +47,12 @@ import { Icon } from '../shared/icon';
           <div class="avatar sm" style="background:#0f172a;color:#fff">{{ initial() }}</div>
         </header>
         <main class="content">
-          @if (!db.ready()) {
+          @if (db.noGym()) {
+            <div class="empty" style="padding-top:80px">
+              <b>حسابك مش مربوط بأي جيم</b>
+              كلّم مدير الجيم عشان يضيفك. تقدر تغيّر كلمة المرور بتاعتك من الإعدادات.
+            </div>
+          } @else if (!db.ready()) {
             <div class="empty" style="padding-top:80px"><b>جاري تحميل البيانات...</b>لحظة واحدة</div>
           } @else {
             <router-outlet />
@@ -70,11 +75,12 @@ export class Shell {
     });
   }
   user = this.auth.user;
-  gymName = computed(() => this.db.settings().gymName);
+  gymName = computed(() => this.db.settings().gymName || this.db.currentGym()?.name || 'نظام إدارة الجيم');
   initial = computed(() => (this.user()?.name ?? '؟').trim().charAt(0));
   roleLabel = computed(() => {
+    if (this.auth.isOwner()) return 'صاحب النظام';
     const r = this.auth.role();
-    return r === 'admin' ? 'مدير النظام' : r === 'reception' ? 'موظف استقبال' : 'عرض تجريبي (قراءة فقط)';
+    return r === 'admin' ? 'مدير الجيم' : r === 'reception' ? 'استقبال' : r === 'cashier' ? 'كاشير' : 'عرض تجريبي (قراءة فقط)';
   });
   /** عنوان الصفحة الحالي — بيتحدّث مع كل تنقّل (router.url مش signal) */
   private url = signal(this.router.url);
