@@ -121,18 +121,18 @@ export class Db {
     this.dataStarted = true;
     this.loaded.clear();
     this.expected = ['members', 'plans', 'subscriptions', 'payments', 'checkins', 'expenses', 'reminders', 'ptSessions', 'products', 'sales', 'trainers', 'classes', 'settings'];
-    this.watch<Member>('members', (rows) => this.members.set(rows.sort((a, b) => (a.code ?? '').localeCompare(b.code ?? ''))));
-    this.watch<Plan>('plans', (rows) => this.plans.set(rows));
-    this.watch<Subscription>('subscriptions', (rows) => this.subscriptions.set(rows));
-    this.watch<Payment>('payments', (rows) => this.payments.set(rows));
-    this.watch<Checkin>('checkins', (rows) => this.checkins.set(rows));
-    this.watch<Expense>('expenses', (rows) => this.expenses.set(rows));
-    this.watch<Reminder>('reminders', (rows) => this.reminders.set(rows));
-    this.watch<PtSession>('ptSessions', (rows) => this.ptSessions.set(rows));
-    this.watch<Product>('products', (rows) => this.products.set(rows));
-    this.watch<ShopSale>('sales', (rows) => this.sales.set(rows));
-    this.watch<Trainer>('trainers', (rows) => this.trainers.set(rows));
-    this.watch<GymClass>('classes', (rows) => this.classes.set(rows));
+    this.watch<Member>(P.members, (rows) => this.members.set(rows.sort((a, b) => (a.code ?? '').localeCompare(b.code ?? ''))));
+    this.watch<Plan>(P.plans, (rows) => this.plans.set(rows));
+    this.watch<Subscription>(P.subscriptions, (rows) => this.subscriptions.set(rows));
+    this.watch<Payment>(P.payments, (rows) => this.payments.set(rows));
+    this.watch<Checkin>(P.checkins, (rows) => this.checkins.set(rows));
+    this.watch<Expense>(P.expenses, (rows) => this.expenses.set(rows));
+    this.watch<Reminder>(P.reminders, (rows) => this.reminders.set(rows));
+    this.watch<PtSession>(P.ptSessions, (rows) => this.ptSessions.set(rows));
+    this.watch<Product>(P.products, (rows) => this.products.set(rows));
+    this.watch<ShopSale>(P.sales, (rows) => this.sales.set(rows));
+    this.watch<Trainer>(P.trainers, (rows) => this.trainers.set(rows));
+    this.watch<GymClass>(P.classes, (rows) => this.classes.set(rows));
     this.watchDoc<Settings>(P.settings, 'main', (data) => this.settings.set(data ?? DEFAULT_SETTINGS), 'settings');
   }
 
@@ -1206,4 +1206,4 @@ export class Db {
       return false;
     }
   }
-}
+          }
