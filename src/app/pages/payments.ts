@@ -329,7 +329,18 @@ export class PaymentsPage {
 
   closeReceipt() { this.receipt.set(null); }
 
-  print() { window.print(); }
+  /**
+   * طباعة الإيصال على طابعة حرارية 80 مم: بنحقن قاعدة @page وقت الطباعة بس،
+   * وبعدها بنشيلها عشان تقارير A4 ماتتأثرش.
+   */
+  print() {
+    const style = document.createElement('style');
+    style.id = 'eh-receipt-page';
+    style.textContent = '@page { size: 80mm auto; margin: 3mm; }';
+    document.head.appendChild(style);
+    window.print();
+    setTimeout(() => document.getElementById('eh-receipt-page')?.remove(), 1500);
+  }
 
   sendReceipt() {
     const r = this.receipt();
