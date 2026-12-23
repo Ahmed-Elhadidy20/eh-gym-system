@@ -415,7 +415,13 @@ import { TRIAL_DAYS, WHATSAPP_DISPLAY, waLink } from '../core/flags';
       .nav-in{height:58px;gap:8px}
       .brand-txt span{display:none}
       .brand-txt b{font-size:12.5px;max-width:130px}
-      .nav-cta .btn.sm{padding:7px 9px;font-size:11.5px}
+      .nav-cta{gap:6px;flex:none}
+      .nav-cta .btn.sm{padding:7px 9px;font-size:11.5px;white-space:nowrap}
+      .nav-cta .btn.sm:last-child{display:none}
+    }
+    @media(max-width:400px){
+      .nav-cta .btn.sm:first-child{display:none}
+      .brand-txt b{max-width:110px}
       .hero{padding:26px 0 22px}
       h1{font-size:23px}
       .lead{font-size:13.5px}

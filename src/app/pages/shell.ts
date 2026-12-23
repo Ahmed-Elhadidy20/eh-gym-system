@@ -95,6 +95,7 @@ import { TrialGate } from './trial-gate';
     .store-trial .txt{flex:1;min-width:160px}
     .store-trial .cta{background:#0f766e;color:#fff;font-weight:800;padding:4px 10px;border-radius:9px;white-space:nowrap}
     @media(max-width:980px){.demo-bar{padding:6px 10px;font-size:11.5px;gap:6px}.demo-bar .txt{min-width:120px}}
+    @media(max-width:560px){.demo-bar .txt{display:none}.demo-bar{gap:6px;justify-content:space-between}.demo-bar .demo-link,.demo-bar .demo-exit{font-size:11px;padding:4px 8px}}
   `],
 })
 export class Shell {
