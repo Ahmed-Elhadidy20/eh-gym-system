@@ -4,6 +4,7 @@ import {
 } from 'firebase/firestore';
 import { auth, C, db as fs, P, setGymScope } from './firebase';
 import { buildSeed } from './seed';
+import { DEMO_GYM_ID, isDemoSession, readDemoSnapshot, writeDemoSnapshot } from './demo';
 import {
   Checkin, DbState, Expense, Gym, GymClass, Measurement, Member, Payment, Plan, Product, Program, PtSession, Reminder, ReminderType, Role, Settings, ShopSale, Subscription, Trainer, User,
 } from './models';
@@ -56,6 +57,17 @@ export class Db {
   readonly settings = signal<Settings>(DEFAULT_SETTINGS);
   readonly ready = signal(false);
 
+  /**
+   * وضع الديمو: كل البيانات في الذاكرة + sessionStorage، ومفيش أي قراءة أو كتابة
+   * على Firestore. الجلسة والصلاحيات جاية من `core/auth.ts`.
+   */
+  readonly demo = isDemoSession();
+  private demoState: DbState | null = null;
+  private demoUsers: User[] = [
+    { id: 'u-demo', username: 'demo', name: 'مدير الجيم (ديمو)', role: 'admin', gymId: DEMO_GYM_ID, pass: '' },
+    { id: 'u-demo-2', username: 'reception', name: 'استقبال (ديمو)', role: 'reception', gymId: DEMO_GYM_ID, pass: '' },
+  ];
+
   private loaded = new Set<string>();
   private expected: string[] = [];
   readonly alertDays = computed(() => this.settings().expiryAlertDays || 7);
@@ -85,6 +97,7 @@ export class Db {
     this.started = true;
     this.loaded.clear();
     this.noGym.set(false);
+    if (this.demo) { this.startDemo(); return; }
     try { await auth.currentUser?.getIdToken(); } catch { /* التوكن بيتجدد لوحده */ }
     if (!this.started) return;
 
@@ -107,6 +120,88 @@ export class Db {
     this.applyGym(me.gymId);
     this.watchGymDoc(me.gymId, me.role === 'admin');
     this.startData();
+  }
+
+  // ---------- وضع الديمو ----------
+  private get demoSt(): DbState {
+    if (!this.demoState) this.demoState = readDemoSnapshot()?.state ?? buildSeed();
+    return this.demoState;
+  }
+
+  private demoSave(): void {
+    writeDemoSnapshot({ state: this.demoSt });
+  }
+
+  /** اسم المجموعة من غير بادئة الجيم */
+  private demoKey(coll: string): string {
+    return coll.replace(/^gyms\/[^/]+\//, '');
+  }
+
+  /** المجموعة → الحقل في الحالة + الـsignal بتاعها */
+  private demoTarget(coll: string): { key: keyof DbState; rows: () => unknown[]; set: (rows: unknown[]) => void } | null {
+    switch (this.demoKey(coll)) {
+      case C.members: return { key: 'members', rows: () => this.members(), set: (r) => this.members.set(r as Member[]) };
+      case C.plans: return { key: 'plans', rows: () => this.plans(), set: (r) => this.plans.set(r as Plan[]) };
+      case C.subscriptions: return { key: 'subscriptions', rows: () => this.subscriptions(), set: (r) => this.subscriptions.set(r as Subscription[]) };
+      case C.payments: return { key: 'payments', rows: () => this.payments(), set: (r) => this.payments.set(r as Payment[]) };
+      case C.checkins: return { key: 'checkins', rows: () => this.checkins(), set: (r) => this.checkins.set(r as Checkin[]) };
+      case C.expenses: return { key: 'expenses', rows: () => this.expenses(), set: (r) => this.expenses.set(r as Expense[]) };
+      case C.reminders: return { key: 'reminders', rows: () => this.reminders(), set: (r) => this.reminders.set(r as Reminder[]) };
+      case C.ptSessions: return { key: 'ptSessions', rows: () => this.ptSessions(), set: (r) => this.ptSessions.set(r as PtSession[]) };
+      case C.products: return { key: 'products', rows: () => this.products(), set: (r) => this.products.set(r as Product[]) };
+      case C.sales: return { key: 'sales', rows: () => this.sales(), set: (r) => this.sales.set(r as ShopSale[]) };
+      case C.trainers: return { key: 'trainers', rows: () => this.trainers(), set: (r) => this.trainers.set(r as Trainer[]) };
+      case C.classes: return { key: 'classes', rows: () => this.classes(), set: (r) => this.classes.set(r as GymClass[]) };
+      default: return null;
+    }
+  }
+
+  /** كتابة في وضع الديمو: data = null معناها حذف */
+  private demoWrite(coll: string, id: string, data: object | null): void {
+    if (this.demoKey(coll) === C.settings) {
+      this.demoSt.settings = { ...this.demoSt.settings, ...(data as object) } as Settings;
+      this.settings.set(this.demoSt.settings);
+      this.demoSave();
+      return;
+    }
+    const target = this.demoTarget(coll);
+    if (!target) return;
+    const rows = [...(target.rows() as Array<Record<string, unknown>>)];
+    const at = rows.findIndex((r) => r['id'] === id);
+    if (data === null) {
+      if (at >= 0) rows.splice(at, 1);
+    } else if (at >= 0) {
+      rows[at] = { ...rows[at], ...(data as object) };
+    } else {
+      rows.push({ id, ...(data as object) });
+    }
+    target.set(rows);
+    (this.demoSt as unknown as Record<string, unknown>)[target.key as string] = rows;
+    this.demoSave();
+  }
+
+  /** فتح الجيم الوهمي وبياناته الجاهزة — من غير أي اتصال بالسيرفر */
+  private startDemo(): void {
+    const st = this.demoSt;
+    this.currentGymId.set(DEMO_GYM_ID);
+    setGymScope(DEMO_GYM_ID);
+    this.gyms.set([{ id: DEMO_GYM_ID, name: st.settings.gymName || 'جيم الديمو', createdAt: todayISO(), members: { 'u-demo': 'admin' } }]);
+    this.members.set(st.members ?? []);
+    this.plans.set(st.plans ?? []);
+    this.subscriptions.set(st.subscriptions ?? []);
+    this.payments.set(st.payments ?? []);
+    this.checkins.set(st.checkins ?? []);
+    this.expenses.set(st.expenses ?? []);
+    this.reminders.set(st.reminders ?? []);
+    this.ptSessions.set(st.ptSessions ?? []);
+    this.products.set(st.products ?? []);
+    this.sales.set(st.sales ?? []);
+    this.trainers.set(st.trainers ?? []);
+    this.classes.set(st.classes ?? []);
+    this.settings.set(st.settings);
+    this.users.set(this.demoUsers);
+    this.noGym.set(false);
+    this.ready.set(true);
   }
 
   private applyGym(id: string) {
@@ -149,6 +244,7 @@ export class Db {
 
   /** إنشاء جيم جديد — صاحب النظام بس، وبيتكتب نفسه مدير جواه */
   async createGym(name: string): Promise<boolean> {
+    if (this.demo) { this.toast.show('الديمو مش بيعمل جيمات جديدة — جرّب من حسابك الحقيقي'); return false; }
     try {
       const me = auth.currentUser?.uid;
       if (!me) return false;
@@ -165,6 +261,7 @@ export class Db {
 
   /** مستخدمين الجيم الحالي (لمدير الجيم): بيقراهم من خريطة الأعضاء */
   private async loadGymUsers(g: Gym) {
+    if (this.demo) return;
     const rows: User[] = [];
     for (const u of Object.keys(g.members ?? {})) {
       try {
@@ -182,6 +279,13 @@ export class Db {
 
   /** إضافة/تعديل مستخدم جوه جيم: الخريطة في مستند الجيم + الجيم والدور في بروفايله */
   async saveGymUser(userId: string, data: { name: string; username?: string; role: Role; gymId: string }): Promise<boolean> {
+    if (this.demo) {
+      this.demoUsers = this.demoUsers.map((u) => u.id === userId
+        ? { ...u, name: data.name, role: data.role, ...(data.username ? { username: data.username } : {}) }
+        : u);
+      this.users.set(this.demoUsers);
+      return true;
+    }
     try {
       const g = this.gyms().find((x) => x.id === data.gymId);
       const members = { ...(g?.members ?? {}), [userId]: data.role };
@@ -198,6 +302,11 @@ export class Db {
 
   /** شيل مستخدم من الجيم (واحد مشي): بيتشال من الخريطة وبروفايله يتفصل عن الجيم */
   async removeGymUser(userId: string, gymId: string): Promise<boolean> {
+    if (this.demo) {
+      this.demoUsers = this.demoUsers.filter((u) => u.id !== userId);
+      this.users.set(this.demoUsers);
+      return true;
+    }
     try {
       const g = this.gyms().find((x) => x.id === gymId);
       const members = { ...(g?.members ?? {}) };
@@ -211,6 +320,7 @@ export class Db {
 
   /** إغلاق كل المستمعين (خروج) */
   private stop() {
+    if (this.demo) { this.started = false; return; }
     this.stopData();
     for (const u of this.rootSubs) { try { u(); } catch { /* already closed */ } }
     this.rootSubs = [];
@@ -424,16 +534,19 @@ export class Db {
   }
 
   private async put(coll: string, id: string, data: object) {
+    if (this.demo) { this.demoWrite(coll, id, this.clean(data)); return; }
     try { await setDoc(doc(fs, coll, id), this.clean(data), { merge: true }); }
     catch (e) { this.fail(e); }
   }
 
   private async patch(coll: string, id: string, data: object) {
+    if (this.demo) { this.demoWrite(coll, id, this.clean(data)); return; }
     try { await updateDoc(doc(fs, coll, id), this.clean(data)); }
     catch (e) { this.fail(e); }
   }
 
   private async remove(coll: string, id: string) {
+    if (this.demo) { this.demoWrite(coll, id, null); return; }
     try { await deleteDoc(doc(fs, coll, id)); }
     catch (e) { this.fail(e); }
   }
@@ -478,6 +591,16 @@ export class Db {
 
   /** رجوع الحذف: بيرجّع العضو وكل حاجة كانت متعلقة بيه */
   async restoreMember(snap: ReturnType<Db['memberSnapshot']>) {
+    if (this.demo) {
+      if (!snap.member) return;
+      const { id, ...rest } = snap.member;
+      this.demoWrite(P.members, id, rest);
+      for (const s of snap.subs) { const { id: sid, ...sr } = s; this.demoWrite(P.subscriptions, sid, sr); }
+      for (const p of snap.payments) { const { id: pid, ...pr } = p; this.demoWrite(P.payments, pid, pr); }
+      for (const c of snap.checkins) { const day = c.date ?? c.at.slice(0, 10); this.demoWrite(P.checkins, 'c_' + c.memberId + '_' + day, { ...c, id: undefined, date: day }); }
+      for (const g of snap.classes) this.demoWrite(P.classes, g.id, { memberIds: g.memberIds });
+      return;
+    }
     try {
       if (!snap.member) return;
       const batch = writeBatch(fs);
@@ -497,6 +620,16 @@ export class Db {
   }
 
   async deleteMember(id: string) {
+    if (this.demo) {
+      this.demoWrite(P.members, id, null);
+      for (const s of this.subscriptions().filter((x) => x.memberId === id)) this.demoWrite(P.subscriptions, s.id, null);
+      for (const p of this.payments().filter((x) => x.memberId === id)) this.demoWrite(P.payments, p.id, null);
+      for (const c of this.checkins().filter((x) => x.memberId === id)) this.demoWrite(P.checkins, c.id, null);
+      for (const g of this.classes().filter((x) => x.memberIds.includes(id))) {
+        this.demoWrite(P.classes, g.id, { memberIds: g.memberIds.filter((m) => m !== id) });
+      }
+      return;
+    }
     try {
       const batch = writeBatch(fs);
       batch.delete(doc(fs, P.members, id));
@@ -673,6 +806,14 @@ export class Db {
     const checkinId = 'c_' + memberId + '_' + today;
     const data = { memberId, date: today, at: nowLocalISO(), subscriptionId: st.sub!.id };
     try {
+      if (this.demo) {
+        if (this.checkins().some((c) => c.id === checkinId)) {
+          return { ok: false, message: 'العضو ده مسجل حضور النهاردة — مينفعش يتسجل مرتين في نفس اليوم', sub: st.sub, already: true };
+        }
+        this.demoWrite(P.checkins, checkinId, data);
+        if (st.sub!.sessionsTotal) void this.patch(P.subscriptions, st.sub!.id, { sessionsUsed: Math.min(st.sub!.sessionsTotal, st.sub!.sessionsUsed + 1) });
+        return { ok: true, message: 'تم تسجيل الحضور', sub: st.sub, checkinId };
+      }
       await runTransaction(fs, async (tx) => {
         const ref = doc(fs, P.checkins, checkinId);
         const snap = await tx.get(ref);
@@ -1112,6 +1253,15 @@ export class Db {
 
   // ---------- seeding & backup ----------
   private async wipe() {
+    if (this.demo) {
+      const st = this.demoSt;
+      st.members = []; st.plans = []; st.subscriptions = []; st.payments = []; st.checkins = [];
+      st.expenses = []; st.reminders = []; st.ptSessions = []; st.products = []; st.sales = [];
+      st.trainers = []; st.classes = [];
+      this.startDemo();
+      this.demoSave();
+      return;
+    }
     for (const coll of [P.members, P.plans, P.subscriptions, P.payments, P.checkins, P.expenses, P.reminders, P.ptSessions, P.products, P.sales, P.trainers, P.classes]) {
       const snap = await getDocs(collection(fs, coll));
       let batch = writeBatch(fs);
@@ -1123,6 +1273,20 @@ export class Db {
       }
       if (n % 400 !== 0) await batch.commit();
     }
+  }
+
+  /**
+   * تجربة مجانية لجيم (صاحب النظام بس): عدد أيام، أو null لإنهاء التجربة.
+   * تاريخ النهاية بيتحفظ على مستند الجيم، فكل مستخدمين الجيم بيشوفوا نفس العدّاد.
+   */
+  async setGymTrial(gymId: string, days: number | null): Promise<boolean> {
+    if (!gymId) return false;
+    if (this.demo) { this.toast.show('التجربة بتتظبط من حساب صاحب النظام'); return false; }
+    try {
+      await setDoc(doc(fs, C.gyms, gymId), { trialEndsAt: days === null ? '' : addDays(todayISO(), days) }, { merge: true });
+      this.toast.show(days === null ? 'اتقفلت التجربة' : `اتفتحت تجربة ${days} يوم`);
+      return true;
+    } catch (e) { this.fail(e); return false; }
   }
 
   /** مسح كل بيانات التشغيل (الأعضاء والاشتراكات...) — الحسابات والإعدادات بتفضل */
@@ -1138,6 +1302,13 @@ export class Db {
         return false;
       }
       const seed: DbState = buildSeed();
+      if (this.demo) {
+        this.demoState = seed;
+        this.startDemo();
+        this.demoSave();
+        this.toast.show('تم تحميل بيانات الديمو');
+        return true;
+      }
       await this.wipe();
       const batch = writeBatch(fs);
       for (const m of seed.members) { const { id, ...rest } = m; batch.set(doc(fs, P.members, id), this.clean(rest)); }
@@ -1180,6 +1351,29 @@ export class Db {
   async importBackup(json: string): Promise<boolean> {
     try {
       const data = JSON.parse(json) as Record<string, unknown>;
+      if (this.demo) {
+        const base = buildSeed();
+        this.demoState = {
+          ...base,
+          members: (data['members'] as Member[]) ?? [],
+          plans: (data['plans'] as Plan[]) ?? [],
+          subscriptions: (data['subscriptions'] as Subscription[]) ?? [],
+          payments: (data['payments'] as Payment[]) ?? [],
+          checkins: (data['checkins'] as Checkin[]) ?? [],
+          expenses: (data['expenses'] as Expense[]) ?? [],
+          reminders: (data['reminders'] as Reminder[]) ?? [],
+          ptSessions: (data['ptSessions'] as PtSession[]) ?? [],
+          products: (data['products'] as Product[]) ?? [],
+          sales: (data['sales'] as ShopSale[]) ?? [],
+          trainers: (data['trainers'] as Trainer[]) ?? [],
+          classes: (data['classes'] as GymClass[]) ?? [],
+          settings: (data['settings'] as Settings) ?? base.settings,
+        };
+        this.startDemo();
+        this.demoSave();
+        this.toast.show('تم استرجاع النسخة الاحتياطية');
+        return true;
+      }
       await this.wipe();
       const map: Record<string, string> = {
         members: P.members, plans: P.plans, subscriptions: P.subscriptions, payments: P.payments,

@@ -3,6 +3,7 @@ import { authGuard } from './core/guards';
 
 export const routes: Routes = [
   { path: 'welcome', loadComponent: () => import('./pages/welcome').then((m) => m.WelcomePage), title: 'نظام إدارة الجيم' },
+  { path: 'demo', pathMatch: 'full', redirectTo: 'dashboard' },
   { path: 'login', loadComponent: () => import('./pages/login').then((m) => m.LoginPage), title: 'تسجيل الدخول | نظام إدارة الجيم' },
   {
     path: '',

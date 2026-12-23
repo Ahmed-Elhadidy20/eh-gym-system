@@ -199,6 +199,8 @@ export interface Gym {
   ownerUid?: string;
   /** uid → role داخل الجيم ده (مصدر الحقيقة للعزل: القواعد بتقرا الخريطة دي) */
   members?: Record<string, string>;
+  /** آخر يوم في حساب التجربة (فاضي = جيم مدفوع/دائم) */
+  trialEndsAt?: string;
 }
 
 export interface Settings {

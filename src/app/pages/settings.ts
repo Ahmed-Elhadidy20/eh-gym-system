@@ -50,7 +50,7 @@ import { BackupCard } from '../core/backup/backup-card';
               </p>
               <div class="table-wrap">
                 <table>
-                  <thead><tr><th>الجيم</th><th>تاريخ الإنشاء</th><th>مستخدمين</th><th></th></tr></thead>
+                  <thead><tr><th>الجيم</th><th>تاريخ الإنشاء</th><th>مستخدمين</th><th>التجربة</th><th></th></tr></thead>
                   <tbody>
                     @for (g of db.gyms(); track g.id) {
                       <tr>
@@ -59,11 +59,23 @@ import { BackupCard } from '../core/backup/backup-card';
                         </td>
                         <td class="cell-sub">{{ g.createdAt }}</td>
                         <td class="cell-sub">{{ membersCount(g.members) }}</td>
+                        <td class="cell-sub">
+                          @if (g.trialEndsAt) {
+                            <span [class]="'badge ' + (trialLeft(g.trialEndsAt) > 0 ? 'blue' : 'slate')">
+                              {{ trialLeft(g.trialEndsAt) > 0 ? 'فاضل ' + trialLeft(g.trialEndsAt) + ' يوم' : 'خلصت' }}
+                            </span>
+                          } @else { <span>دائم</span> }
+                        </td>
                         <td>
                           <div class="row-actions">
                             @if (g.id !== db.currentGymId()) {
                               <button class="btn sm ghost" (click)="db.switchGym(g.id)">افتح</button>
                             } @else { <span class="cell-sub">مفتوح</span> }
+                            @if (!g.trialEndsAt || trialLeft(g.trialEndsAt) <= 0) {
+                              <button class="btn sm ghost" (click)="setTrial(g.id, 14)">تجربة ١٤ يوم</button>
+                            } @else {
+                              <button class="btn sm ghost" (click)="setTrial(g.id, null)">قفل التجربة</button>
+                            }
                           </div>
                         </td>
                       </tr>
@@ -161,7 +173,7 @@ import { BackupCard } from '../core/backup/backup-card';
           </div>
         }
 
-        @if (auth.isAdmin()) { <app-backup-card /> }
+        @if (auth.isAdmin() && !db.demo) { <app-backup-card /> }
 
         <div class="card">
           <div class="card-head"><h3>عن النظام</h3></div>
@@ -289,6 +301,16 @@ export class SettingsPage {
     return this.db.gyms().find((g) => g.id === id)?.name ?? id;
   }
 
+  /** فاضل كام يوم في تجربة الجيم (0 = خلصت) */
+  trialLeft(end: string): number {
+    return Math.max(0, Math.ceil((Date.parse(end) - Date.now()) / 86400000));
+  }
+
+  async setTrial(gymId: string, days: number | null) {
+    const ok = await this.db.setGymTrial(gymId, days);
+    if (ok && days !== null) this.toast.show(`التجربة اتفتحت ${days} يوم — المستخدم هيفتح النظام عادي`);
+  }
+
   membersCount(m?: Record<string, string>): number {
     return m ? Object.keys(m).length : 0;
   }
@@ -360,6 +382,15 @@ export class SettingsPage {
     if (f.pass.length < 6) { this.nErr.set('كلمة المرور ٦ حروف على الأقل'); return; }
     const gymId = this.auth.isOwner() ? f.gymId : this.auth.gymId();
     if (!gymId) { this.nErr.set('اختار الجيم'); return; }
+
+    // الديمو: مفيش حسابات Firebase — المستخدم بيتضاف في الجلسة بس
+    if (this.db.demo) {
+      const id = 'u-demo-' + Date.now().toString(36);
+      await this.db.saveGymUser(id, { name: f.name.trim(), username: f.username.trim().toLowerCase(), role: f.role, gymId });
+      this.toast.show('المستخدم اتضاف في الديمو (مش حساب حقيقي)');
+      this.newOpen.set(false);
+      return;
+    }
 
     this.nBusy.set(true);
     this.nErr.set('');

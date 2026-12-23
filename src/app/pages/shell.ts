@@ -3,12 +3,31 @@ import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } fro
 import { Auth } from '../core/auth';
 import { Db } from '../core/store';
 import { Backup } from '../core/backup/backup';
+import { clearDemoSession } from '../core/demo';
+import { Trial } from '../core/trial';
+import { TRIAL_DAYS, waLink } from '../core/flags';
 import { Icon } from '../shared/icon';
+import { TrialGate } from './trial-gate';
 
 @Component({
   selector: 'app-shell',
-  imports: [RouterOutlet, RouterLink, RouterLinkActive, Icon],
+  imports: [RouterOutlet, RouterLink, RouterLinkActive, Icon, TrialGate],
   template: `
+    @if (demo()) {
+      <div class="demo-bar">
+        <span class="tag">وضع تجريبي</span>
+        <span class="txt">كل اللي بتعمله هنا بيتجرب ومش بيتحفظ — بيتشال أول ما تقفل الصفحة.</span>
+        <a class="demo-link" [href]="waTrial" target="_blank" rel="noopener">اطلب حساب {{ days }} يوم</a>
+        <button class="demo-exit" (click)="exitDemo()">خروج من الديمو</button>
+      </div>
+    }
+    @if (!demo() && trial.isTrial() && !trial.expired()) {
+      <div class="store-trial">
+        <span class="tag ok">تجربة</span>
+        <span class="txt">فاضل <b>{{ trial.daysLeft() }}</b> يوم في التجربة — لحد {{ trialUntilDate() }}</span>
+        <a class="cta" [href]="waContinue" target="_blank" rel="noopener">كمّل الاشتراك</a>
+      </div>
+    }
     <div class="app">
       <aside class="sidebar" [class.open]="open()">
         <div class="brand">
@@ -55,6 +74,8 @@ import { Icon } from '../shared/icon';
             </div>
           } @else if (!db.ready()) {
             <div class="empty" style="padding-top:80px"><b>جاري تحميل البيانات...</b>لحظة واحدة</div>
+          } @else if (trial.blocked()) {
+            <app-trial-gate />
           } @else {
             <router-outlet />
           }
@@ -62,18 +83,42 @@ import { Icon } from '../shared/icon';
       </div>
     </div>
   `,
+  styles: [`
+    .demo-bar{position:sticky;top:0;z-index:45;display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:#0f172a;color:#e2e8f0;padding:7px 14px;font-size:12px}
+    .demo-bar .tag{background:#f59e0b;color:#111827;font-weight:800;padding:2px 9px;border-radius:999px;font-size:11px}
+    .demo-bar .txt{flex:1;min-width:180px;line-height:1.5}
+    .demo-bar .demo-link{background:#14b8a6;color:#04211f;font-weight:800;padding:4px 10px;border-radius:9px;white-space:nowrap}
+    .demo-bar .demo-exit{background:transparent;color:#cbd5e1;border:1px solid rgba(255,255,255,.3);border-radius:9px;padding:4px 10px;font-weight:700;cursor:pointer;white-space:nowrap}
+    .demo-bar .demo-exit:hover{background:rgba(255,255,255,.08);color:#fff}
+    .store-trial{display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:#ecfdf5;border-bottom:1px solid #a7f3d0;color:#065f46;padding:7px 14px;font-size:12px}
+    .store-trial .tag{background:#0f766e;color:#fff;font-weight:800;padding:2px 9px;border-radius:999px;font-size:11px}
+    .store-trial .txt{flex:1;min-width:160px}
+    .store-trial .cta{background:#0f766e;color:#fff;font-weight:800;padding:4px 10px;border-radius:9px;white-space:nowrap}
+    @media(max-width:980px){.demo-bar{padding:6px 10px;font-size:11.5px;gap:6px}.demo-bar .txt{min-width:120px}}
+  `],
 })
 export class Shell {
   private auth = inject(Auth);
   db = inject(Db);
+  trial = inject(Trial);
   private router = inject(Router);
   private backup = inject(Backup);
 
   open = signal(false);
 
+  demo = () => this.db.demo;
+  days = TRIAL_DAYS;
+  waTrial = waLink(`مرحبًا أحمد، عايز حساب تجربة ${TRIAL_DAYS} يوم لنظام إدارة الجيم. اسم الجيم: … والمحافظة: …`);
+  waContinue = waLink('مرحبًا أحمد، عايز أكمّل نظام إدارة الجيم بعد التجربة.');
+  trialUntilDate = computed(() => {
+    const end = this.db.currentGym()?.trialEndsAt;
+    if (!end) return '';
+    return new Intl.DateTimeFormat('ar-EG', { day: 'numeric', month: 'long', year: 'numeric' }).format(new Date(end));
+  });
+
   constructor() {
-    // نسخة محلية تلقائية أول ما النظام يفتح، ومحاولة رفع أي نسخة معلّقة
-    effect(() => { if (this.db.ready()) void this.backup.autoStart(); });
+    // نسخة محلية تلقائية أول ما النظام يفتح، ومحاولة رفع أي نسخة معلّقة — مش في الديمو
+    effect(() => { if (this.db.ready() && !this.db.demo) void this.backup.autoStart(); });
     this.router.events.subscribe((e) => {
       if (e instanceof NavigationEnd) { this.url.set(e.urlAfterRedirects); this.open.set(false); }
     });
@@ -119,8 +164,15 @@ export class Shell {
     return null;
   }
 
+  exitDemo() {
+    clearDemoSession();
+    window.location.replace('/welcome');
+  }
+
   async logout() {
+    const wasDemo = this.db.demo;
     await this.auth.logout();
+    if (wasDemo) { window.location.replace('/welcome'); return; }
     this.router.navigate(['/login']);
   }
 }

@@ -1,13 +1,13 @@
 import { Component, inject, OnInit, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { Router } from '@angular/router';
+import { Router, RouterLink } from '@angular/router';
 import { Auth } from '../core/auth';
 import { Icon } from '../shared/icon';
 import { APP_BUILD } from '../core/version';
 
 @Component({
   selector: 'app-login',
-  imports: [FormsModule, Icon],
+  imports: [FormsModule, Icon, RouterLink],
   template: `
     <div class="login-wrap">
       <section class="login-side">
@@ -28,7 +28,7 @@ import { APP_BUILD } from '../core/version';
             <div class="login-feat"><span>✓</span> تقارير إيرادات وحضور وأكثر الباقات مبيعًا</div>
           </div>
         </div>
-        <p style="font-size:12.5px;color:#94a3b8">نسخة تجريبية — البيانات محفوظة على Firebase بحساب مستخدم · إصدار {{ build }}</p>
+        <p style="font-size:12.5px;color:#94a3b8">إصدار {{ build }} · <a routerLink="/welcome" style="color:#fdba74;font-weight:700">عن النظام والأسعار</a></p>
       </section>
 
       <section class="login-main">
@@ -66,6 +66,12 @@ import { APP_BUILD } from '../core/version';
           }
           <div class="demo-box">
             <b>محتاج حساب؟</b> كلّم مدير الجيم بتاعك — كل جيم ليه مستخدمينه وكلمات مروره لوحده.
+            <div style="margin-top:10px">
+              <a class="btn ghost block" routerLink="/demo">جرّب الديمو من غير حساب</a>
+              <div class="tiny muted" style="margin-top:6px">
+                الديمو بيفتح النظام ببيانات جاهزة في المتصفح، وتقدر تضيف وتعدّل براحتك — ومفيش أي حاجة بتتحفظ على السيرفر.
+              </div>
+            </div>
           </div>
         </div>
       </section>
@@ -87,20 +93,15 @@ export class LoginPage implements OnInit {
 
   async ngOnInit() {
     await this.auth.whenReady();
-    // لينك الديمو من البورتفوليو: /login?demo=1 يملّي حساب العرض ويدخل لوحده
+    // لينك الديمو القديم من البورتفوليو: /login?demo=1 → الديمو الكامل الجديد (من غير حساب)
     const demo = new URLSearchParams(location.search).get('demo');
-    if (demo && this.auth.isLoggedIn() && this.auth.user()?.username !== 'gymdemo') {
-      // داخل بحساب تاني (مالك أو استقبال) — بنخرج الأول عشان مايفتحش جيم حقيقي من لينك ديمو
-      await this.auth.logout();
+    if (demo) {
+      this.router.navigate(['/demo']);
+      return;
     }
     if (this.auth.isLoggedIn()) {
       this.router.navigate(['/dashboard']);
       return;
-    }
-    if (demo) {
-      this.username = 'gymdemo';
-      this.password = 'Demo2026!';
-      await this.submit();
     }
   }
 

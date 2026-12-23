@@ -5,6 +5,7 @@ import {
 } from 'firebase/auth';
 import { doc, getDoc } from 'firebase/firestore';
 import { auth, db } from './firebase';
+import { DEMO_GYM_ID, clearDemoSession, isDemoSession } from './demo';
 import { Role, User } from './models';
 
 const DOMAIN = '@ehgym.app';
@@ -41,6 +42,15 @@ export class Auth {
   readonly canManageUsers = computed(() => this.isOwner() || this.current()?.role === 'admin');
 
   constructor() {
+    // وضع الديمو: جلسة محلية باسم مدير الديمو — مفيش أي اتصال بـ Firebase Auth
+    if (isDemoSession()) {
+      this.current.set({
+        id: 'u-demo', username: 'demo', name: 'مدير الجيم (ديمو)',
+        role: 'admin', gymId: DEMO_GYM_ID, owner: false, pass: '',
+      });
+      this.readySig.set(true);
+      return;
+    }
     onAuthStateChanged(auth, async (fb) => {
       if (fb) await this.loadProfile(fb.uid, fb.email);
       else this.current.set(null);
@@ -71,6 +81,7 @@ export class Auth {
 
   /** بعد ما مدير الجيم يعدّل بيانات المستخدم الحالي */
   async reload() {
+    if (isDemoSession()) return;
     const fb = auth.currentUser;
     if (fb) await this.loadProfile(fb.uid, fb.email);
   }
@@ -102,6 +113,7 @@ export class Auth {
 
   /** رابط استرجاع كلمة المرور على الإيميل — مجاني بالكامل من Firebase. */
   async sendReset(email: string): Promise<boolean> {
+    if (isDemoSession()) return false;
     try {
       await sendPasswordResetEmail(auth, email.trim().toLowerCase());
       return true;
@@ -112,6 +124,7 @@ export class Auth {
 
   /** تحويل حساب المالك لإيميله الحقيقي، عشان يقدر يسترجع كلمة المرور لو نسيها. */
   async changeEmail(newEmail: string, currentPass: string): Promise<string | null> {
+    if (isDemoSession()) return 'الديمو مش بيغيّر حسابات حقيقية';
     const u = auth.currentUser;
     if (!u || !u.email) return 'مفيش حساب مفتوح';
     try {
@@ -129,10 +142,17 @@ export class Auth {
   }
 
   async logout() {
+    if (isDemoSession()) {
+      clearDemoSession();
+      this.current.set(null);
+      this.readySig.set(true);
+      return;
+    }
     await signOut(auth);
   }
 
   async changePassword(newPass: string): Promise<boolean> {
+    if (isDemoSession()) return false;
     const u = auth.currentUser;
     if (!u) return false;
     try { await updatePassword(u, newPass); return true; } catch { return false; }

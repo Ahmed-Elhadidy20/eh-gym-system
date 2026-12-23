@@ -29,14 +29,26 @@ const PATHS: Record<string, string> = {
   user: 'M12 12a5 5 0 1 0 0-10 5 5 0 0 0 0 10Zm0 2c-4 0-8 2-8 5v3h16v-3c0-3-4-5-8-5Z',
   trophy: 'M7 4h10v3a5 5 0 0 1-10 0V4ZM4 5h2v2a3 3 0 0 1-2-2Zm16 0h-2v2a3 3 0 0 0 2-2ZM11 13h2v4h3v3H8v-3h3v-4Z',
   arrow: 'M11 5 4 12l1.4 1.4L10 8.8V20h2V8.8l4.6 4.6L18 12l-7-7Z',
+  cart: 'M7 4h-4v2h2.4l3.2 9.2A2 2 0 0 0 10.5 16H18v-2h-7.5L9.2 10H18l2-6H7Zm3 14a2 2 0 1 0 0 4 2 2 0 0 0 0-4Zm8 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4Z',
+  download: 'M11 3h2v8.2l3.3-3.3 1.4 1.4L12 15l-5.7-5.7 1.4-1.4L11 11.2V3ZM4 17h16v2H4v-2Z',
+  shield: 'M12 2 4 5v6c0 5 3.4 9.3 8 11 4.6-1.7 8-6 8-11V5l-8-3Zm0 2.2 6 2.2V11c0 4-2.6 7.4-6 8.8C8.6 18.4 6 15 6 11V6.4l6-2.2Z',
+  bell: 'M12 2a6 6 0 0 0-6 6v4.6L4 16v2h16v-2l-2-3.4V8a6 6 0 0 0-6-6Zm0 20a3 3 0 0 0 3-3H9a3 3 0 0 0 3 3Z',
+  upload: 'M11 21h2v-8.2l3.3 3.3 1.4-1.4L12 9l-5.7 5.7 1.4 1.4L11 12.8V21ZM4 3h16v2H4V3Z',
 };
 
 @Component({
   selector: 'app-icon',
   template: `<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path [attr.d]="d()" /></svg>`,
   styles: [`:host{display:inline-flex;width:1em;height:1em;flex:0 0 auto}svg{width:100%;height:100%}`],
+  host: { '[style.font-size.px]': 'px()' },
 })
 export class Icon {
   name = input.required<string>();
+  /** مقاس الأيقونة بالبكسل (اختياري) — من غيره بتاخد مقاس الخط حوالينها */
+  size = input<number | string>('');
   d = computed(() => PATHS[this.name()] ?? PATHS['dashboard']);
+  px = computed(() => {
+    const n = Number(this.size());
+    return n > 0 ? n : null;
+  });
 }
